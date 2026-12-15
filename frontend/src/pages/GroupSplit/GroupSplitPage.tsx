@@ -122,6 +122,11 @@ interface SuggestedTransfer {
   qrUrl: string | null;
   hasPendingProof?: boolean;
   pendingSettlementId?: string | null;
+  isPayer?: boolean;
+  isReceiver?: boolean;
+  canPay?: boolean;
+  canConfirmDirect?: boolean;
+  canAct?: boolean;
 }
 
 interface SettlementItem {
@@ -134,6 +139,7 @@ interface SettlementItem {
   settledAt: string;
   note?: string | null;
   canReview?: boolean;
+  canUndo?: boolean;
   fromMember: { id: string; name: string; linkedUserId?: string | null };
   toMember: { id: string; name: string; linkedUserId?: string | null };
 }
@@ -1054,11 +1060,13 @@ export const GroupSplitPage: React.FC = () => {
                                       color="warning"
                                       variant="outlined"
                                     />
-                                    <Tooltip title="Hủy gửi xác nhận này">
-                                      <IconButton size="small" color="error" onClick={() => handleUndoSettlement(st.id)}>
-                                        <Undo2 size={15} />
-                                      </IconButton>
-                                    </Tooltip>
+                                    {st.canUndo && (
+                                      <Tooltip title="Hủy gửi xác nhận này">
+                                        <IconButton size="small" color="error" onClick={() => handleUndoSettlement(st.id)}>
+                                          <Undo2 size={15} />
+                                        </IconButton>
+                                      </Tooltip>
+                                    )}
                                   </>
                                 )}
                               </div>
@@ -1089,7 +1097,15 @@ export const GroupSplitPage: React.FC = () => {
                       {detail.suggestedTransfers.map((t, idx) => {
                         const isReceiverAppUser = Boolean(t.toLinkedUserId && t.toLinkedUserId !== user?.id);
                         return (
-                          <div key={`${t.fromMemberId}-${t.toMemberId}-${idx}`} className={styles.transferRow}>
+                          <div
+                            key={`${t.fromMemberId}-${t.toMemberId}-${idx}`}
+                            className={styles.transferRow}
+                            style={
+                              t.isPayer
+                                ? { borderColor: 'var(--mochi-pink)', background: 'var(--mochi-pink-soft)' }
+                                : undefined
+                            }
+                          >
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                               <strong>{t.fromName}</strong>
                               <ArrowRight size={16} color="var(--mochi-pink)" />
@@ -1100,6 +1116,12 @@ export const GroupSplitPage: React.FC = () => {
                                 size="small"
                                 sx={{ fontWeight: 800 }}
                               />
+                              {t.isPayer && (
+                                <Chip label="Khoản bạn cần trả" size="small" color="secondary" variant="outlined" />
+                              )}
+                              {t.isReceiver && (
+                                <Chip label="Bạn sẽ nhận" size="small" color="success" variant="outlined" />
+                              )}
                               {t.hasPendingProof && (
                                 <Chip
                                   icon={<Clock size={12} />}
@@ -1110,24 +1132,50 @@ export const GroupSplitPage: React.FC = () => {
                               )}
                             </div>
 
-                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                startIcon={<QrCode size={15} />}
-                                onClick={() => setQrTransfer(t)}
-                              >
-                                VietQR
-                              </Button>
-                              <Button
-                                size="small"
-                                variant="contained"
-                                color={isReceiverAppUser ? 'primary' : 'success'}
-                                startIcon={isReceiverAppUser ? <ImagePlus size={15} /> : <CheckCircle2 size={15} />}
-                                onClick={() => openProofModal(t)}
-                              >
-                                {isReceiverAppUser ? 'Gửi ảnh đã CK' : 'Đã trả / Đính ảnh'}
-                              </Button>
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                              {t.isPayer ? (
+                                <>
+                                  <Button
+                                    size="small"
+                                    variant="outlined"
+                                    startIcon={<QrCode size={15} />}
+                                    onClick={() => setQrTransfer(t)}
+                                  >
+                                    VietQR
+                                  </Button>
+                                  <Button
+                                    size="small"
+                                    variant="contained"
+                                    color={isReceiverAppUser ? 'primary' : 'success'}
+                                    startIcon={<ImagePlus size={15} />}
+                                    disabled={Boolean(t.hasPendingProof)}
+                                    onClick={() => openProofModal(t)}
+                                  >
+                                    {t.hasPendingProof
+                                      ? 'Đã gửi bill'
+                                      : isReceiverAppUser
+                                      ? 'Gửi ảnh đã CK'
+                                      : 'Tôi đã trả'}
+                                  </Button>
+                                </>
+                              ) : t.canConfirmDirect ? (
+                                <Button
+                                  size="small"
+                                  variant="contained"
+                                  color="success"
+                                  startIcon={<CheckCircle2 size={15} />}
+                                  onClick={() => openProofModal(t)}
+                                >
+                                  Xác nhận đã nhận
+                                </Button>
+                              ) : (
+                                <Chip
+                                  icon={<Clock size={13} />}
+                                  label={`Chờ ${t.fromName} thanh toán`}
+                                  size="small"
+                                  variant="outlined"
+                                />
+                              )}
                             </div>
                           </div>
                         );
@@ -1302,10 +1350,7 @@ export const GroupSplitPage: React.FC = () => {
                               : st.status === 'PENDING'
                               ? { label: 'Chờ xác nhận', color: 'warning' as const }
                               : { label: 'Đã từ chối', color: 'error' as const };
-                          const canUndo =
-                            detail.isGroupOwner ||
-                            st.toMember.linkedUserId === user?.id ||
-                            (st.submittedByUserId === user?.id && st.status !== 'CONFIRMED');
+                          const canUndo = Boolean(st.canUndo);
 
                           return (
                             <div key={st.id} className={styles.transferRow}>
@@ -2004,14 +2049,14 @@ export const GroupSplitPage: React.FC = () => {
           <Button onClick={() => setQrTransfer(null)} color="inherit">
             Đóng
           </Button>
-          {qrTransfer && (
+          {qrTransfer && qrTransfer.canAct && !qrTransfer.hasPendingProof && (
             <Button
               variant="contained"
-              color="primary"
-              startIcon={<ImagePlus size={16} />}
+              color={qrTransfer.isPayer ? 'primary' : 'success'}
+              startIcon={qrTransfer.isPayer ? <ImagePlus size={16} /> : <CheckCircle2 size={16} />}
               onClick={() => openProofModal(qrTransfer)}
             >
-              Gửi ảnh đã CK
+              {qrTransfer.isPayer ? 'Gửi ảnh đã CK' : 'Xác nhận đã nhận'}
             </Button>
           )}
         </DialogActions>
@@ -2020,7 +2065,11 @@ export const GroupSplitPage: React.FC = () => {
       {/* Submit Transfer Proof Screenshot Modal */}
       <Dialog open={Boolean(proofTransfer)} onClose={() => !proofSubmitting && setProofTransfer(null)} maxWidth="xs" fullWidth>
         <form onSubmit={handleSubmitProofSettlement}>
-          <DialogTitle sx={{ fontWeight: 800 }}>Gửi xác nhận & ảnh chụp bill chuyển khoản</DialogTitle>
+          <DialogTitle sx={{ fontWeight: 800 }}>
+            {proofTransfer?.isPayer
+              ? 'Gửi xác nhận & ảnh chụp bill chuyển khoản'
+              : 'Xác nhận đã nhận thanh toán'}
+          </DialogTitle>
           {proofTransfer && (
             <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '8px !important' }}>
               <div

@@ -518,6 +518,52 @@ router.post('/', validateBody(createGroupSchema), async (req: AuthRequest, res: 
   }
 });
 
+function getTransferPermissions(
+  groupOwnerId: string,
+  currentUserId: string,
+  fromLinkedUserId: string | null,
+  toLinkedUserId: string | null
+) {
+  const isPayer = Boolean(fromLinkedUserId && fromLinkedUserId === currentUserId);
+  const isReceiver = Boolean(toLinkedUserId && toLinkedUserId === currentUserId);
+  const isOfflineManagedByOwner = !fromLinkedUserId && !toLinkedUserId && groupOwnerId === currentUserId;
+  return {
+    isPayer,
+    isReceiver,
+    canPay: isPayer,
+    canConfirmDirect: isReceiver || isOfflineManagedByOwner,
+    canAct: isPayer || isReceiver || isOfflineManagedByOwner,
+  };
+}
+
+function canUserReviewSettlement(
+  groupOwnerId: string,
+  currentUserId: string,
+  toLinkedUserId: string | null
+): boolean {
+  if (toLinkedUserId) return toLinkedUserId === currentUserId;
+  return groupOwnerId === currentUserId;
+}
+
+function canUserUndoSettlement(
+  groupOwnerId: string,
+  currentUserId: string,
+  st: {
+    status: SettlementStatus;
+    submittedByUserId: string | null;
+    fromMember: { linkedUserId: string | null };
+    toMember: { linkedUserId: string | null };
+  }
+): boolean {
+  if (st.status !== 'CONFIRMED') {
+    return st.submittedByUserId === currentUserId || st.fromMember.linkedUserId === currentUserId;
+  }
+  if (st.toMember.linkedUserId) {
+    return st.toMember.linkedUserId === currentUserId;
+  }
+  return groupOwnerId === currentUserId;
+}
+
 router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
@@ -576,7 +622,10 @@ router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) =
         isSettled: calc.isSettled,
         pendingProofCount: calc.pendingProofCount,
         members: calc.memberBalances,
-        suggestedTransfers: calc.suggestedTransfers,
+        suggestedTransfers: calc.suggestedTransfers.map((t) => ({
+          ...t,
+          ...getTransferPermissions(group.userId, userId, t.fromLinkedUserId, t.toLinkedUserId),
+        })),
         expenses: group.expenses.map((e) => ({
           ...e,
           totalAmount: decimalToNumber(e.totalAmount),
@@ -607,7 +656,8 @@ router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) =
           },
           canReview:
             st.status === 'PENDING' &&
-            (st.toMember.linkedUserId === userId || group.userId === userId),
+            canUserReviewSettlement(group.userId, userId, st.toMember.linkedUserId),
+          canUndo: canUserUndoSettlement(group.userId, userId, st),
         })),
       },
     });
@@ -1072,6 +1122,20 @@ router.post(
         throw new AppError('Thành viên không thuộc nhóm này', 400);
       }
 
+      // Strict per-user permission: only the actual payer, actual receiver, or group owner for offline-only pairs
+      const perms = getTransferPermissions(
+        group.userId,
+        userId,
+        fromMember.linkedUserId,
+        toMember.linkedUserId
+      );
+      if (!perms.canAct) {
+        throw new AppError(
+          `Chỉ ${fromMember.name} (người trả) hoặc ${toMember.name} (người nhận) mới có thể thao tác khoản thanh toán này`,
+          403
+        );
+      }
+
       const roundedAmount = Math.round(amount);
       // If receiver is ANOTHER linked Mochi Money app user, create as PENDING so receiver inspects proof & confirms
       const needsReceiverConfirm = Boolean(
@@ -1166,9 +1230,9 @@ router.patch(
         throw new AppError('Giao dịch này đã được xử lý trước đó rồi', 400);
       }
 
-      const canReview = st.toMember.linkedUserId === userId || group.userId === userId;
+      const canReview = canUserReviewSettlement(group.userId, userId, st.toMember.linkedUserId);
       if (!canReview) {
-        throw new AppError('Chỉ người nhận tiền hoặc trưởng nhóm mới có thể xác nhận bill này', 403);
+        throw new AppError(`Chỉ ${st.toMember.name} (người nhận tiền) mới có quyền xác nhận hoặc từ chối bill này`, 403);
       }
 
       const { action, reason } = req.body;
@@ -1239,16 +1303,12 @@ router.delete('/:id/settlements/:settlementId', async (req: AuthRequest, res: Re
 
     const st = await prisma.splitSettlement.findFirst({
       where: { id: req.params.settlementId, groupId: group.id },
-      include: { toMember: true },
+      include: { fromMember: true, toMember: true },
     });
     if (!st) throw new AppError('Không tìm thấy lịch sử thanh toán', 404);
 
-    const canDelete =
-      group.userId === userId ||
-      st.toMember.linkedUserId === userId ||
-      (st.submittedByUserId === userId && st.status !== 'CONFIRMED');
-    if (!canDelete) {
-      throw new AppError('Bạn không có quyền hoàn tác lượt thanh toán đã xác nhận này', 403);
+    if (!canUserUndoSettlement(group.userId, userId, st)) {
+      throw new AppError('Chỉ chính người gửi (khi chờ duyệt) hoặc người nhận tiền mới được hoàn tác giao dịch này', 403);
     }
 
     await prisma.splitSettlement.delete({ where: { id: st.id } });

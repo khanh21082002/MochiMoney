@@ -310,7 +310,7 @@ export const AppLayout: React.FC = () => {
         </main>
       </div>
 
-      {/* Prominent Floating Quick-Add Button */}
+      {/* Prominent Floating Quick-Add Button (Desktop/Tablet) */}
       <Tooltip title="Thêm giao dịch nhanh" placement="left">
         <button
           type="button"
@@ -321,6 +321,48 @@ export const AppLayout: React.FC = () => {
           <Plus size={26} strokeWidth={2.8} />
         </button>
       </Tooltip>
+
+      {/* Native-feel Mobile Bottom Tab Bar (< 768px) */}
+      <nav className={styles.bottomNav} aria-label="Điều hướng nhanh trên điện thoại">
+        <NavLink
+          to="/dashboard"
+          className={({ isActive }) => `${styles.bottomTab} ${isActive ? styles.active : ''}`}
+        >
+          <LayoutDashboard size={20} />
+          <span>Tổng quan</span>
+        </NavLink>
+        <NavLink
+          to="/transactions"
+          className={({ isActive }) => `${styles.bottomTab} ${isActive ? styles.active : ''}`}
+        >
+          <ArrowLeftRight size={20} />
+          <span>Giao dịch</span>
+        </NavLink>
+        <button
+          type="button"
+          className={styles.bottomAddBtn}
+          onClick={() => setQuickAddOpen(true)}
+          aria-label="Thêm giao dịch"
+        >
+          <Plus size={24} strokeWidth={2.8} />
+        </button>
+        <NavLink
+          to="/group-split"
+          className={({ isActive }) => `${styles.bottomTab} ${isActive ? styles.active : ''}`}
+        >
+          <Users size={20} />
+          <span>Chia bill</span>
+        </NavLink>
+        <button
+          type="button"
+          className={styles.bottomTab}
+          onClick={() => setMobileOpen(true)}
+          aria-label="Mở tất cả tính năng"
+        >
+          <Menu size={20} />
+          <span>Thêm</span>
+        </button>
+      </nav>
 
       {/* Notifications Popover */}
       <Popover

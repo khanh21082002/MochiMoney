@@ -21,6 +21,10 @@ const passwordSchema = z.object({
   newPassword: z.string().min(6, 'Mật khẩu mới tối thiểu 6 ký tự').max(100),
 });
 
+const deleteAccountSchema = z.object({
+  password: z.string().min(1, 'Vui lòng nhập mật khẩu để xác nhận xóa tài khoản'),
+});
+
 const preferencesSchema = z.object({
   currency: z.enum(['VND', 'USD', 'JPY', 'EUR']).optional(),
   dateFormat: z.enum(['DD/MM/YYYY', 'YYYY-MM-DD', 'MM/DD/YYYY']).optional(),
@@ -330,5 +334,30 @@ router.post('/restore', async (req: AuthRequest, res: Response, next: NextFuncti
     next(err);
   }
 });
+
+// Self-service permanent account deletion (Required by Apple App Store & Google Play)
+router.delete(
+  '/account',
+  validateBody(deleteAccountSchema),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
+      if (!user) throw new AppError('Không tìm thấy tài khoản', 404);
+
+      const valid = await bcrypt.compare(req.body.password, user.passwordHash);
+      if (!valid) {
+        throw new AppError('Mật khẩu xác nhận không chính xác', 400);
+      }
+
+      await prisma.user.delete({ where: { id: user.id } });
+      res.json({
+        success: true,
+        message: 'Tài khoản và toàn bộ dữ liệu tài chính của bạn đã được xóa vĩnh viễn.',
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 export default router;

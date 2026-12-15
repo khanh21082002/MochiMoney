@@ -22,6 +22,7 @@ import { GroupSplitPage } from './pages/GroupSplit/GroupSplitPage';
 import { AdminPage } from './pages/Admin/AdminPage';
 import { MochiStorePage } from './pages/MochiStore/MochiStorePage';
 import { DebtsPage } from './pages/Debts/DebtsPage';
+import { PrivacyPolicyPage, TermsOfServicePage } from './pages/Legal/LegalPages';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, loading } = useAuth();
@@ -58,6 +59,8 @@ export const App: React.FC = () => (
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<LandingPage />} />
+            <Route path="/privacy" element={<PrivacyPolicyPage />} />
+            <Route path="/terms" element={<TermsOfServicePage />} />
             <Route
               path="/login"
               element={

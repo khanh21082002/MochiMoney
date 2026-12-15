@@ -105,21 +105,21 @@
 }
 
 .topBar {
-  height: $topbar-height;
+  min-height: $topbar-height;
   position: sticky;
   top: 0;
   z-index: 30;
   @include glass-surface;
   border-bottom: 1px solid var(--mochi-border);
   box-shadow: 0 4px 16px rgba(133, 98, 128, 0.05);
-  padding: 0 28px;
+  padding: env(safe-area-inset-top, 0px) 28px 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
 
   @include mobile {
-    padding: 0 16px;
+    padding: env(safe-area-inset-top, 0px) 16px 0;
   }
 }
 
@@ -187,10 +187,67 @@
   }
 
   @include mobile {
-    right: 18px;
-    bottom: 18px;
-    width: 54px;
-    height: 54px;
+    display: none;
+  }
+}
+
+.bottomNav {
+  display: none;
+
+  @include mobile {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    align-items: center;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    @include glass-surface;
+    border-top: 1px solid var(--mochi-border);
+    box-shadow: 0 -6px 24px rgba(133, 98, 128, 0.09);
+    padding: 6px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.bottomTab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 4px 2px;
+  color: var(--mochi-text-muted);
+  font-family: inherit;
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-decoration: none;
+  transition: color $transition-fast;
+
+  &.active {
+    color: var(--mochi-pink);
+  }
+}
+
+.bottomAddBtn {
+  width: 48px;
+  height: 48px;
+  margin: -18px auto 0;
+  border-radius: 16px;
+  border: 3px solid var(--mochi-surface);
+  background: linear-gradient(135deg, #F28BA8 0%, #A78BFA 100%);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--mochi-shadow-fab);
+  cursor: pointer;
+
+  &:active {
+    transform: scale(0.94);
   }
 }
 

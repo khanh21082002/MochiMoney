@@ -38,9 +38,18 @@ export function createApp() {
       crossOriginResourcePolicy: { policy: 'cross-origin' },
     })
   );
+  const allowedOrigins = Array.from(
+    new Set([
+      ...env.frontendUrl.split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean),
+      'https://localhost',
+      'http://localhost',
+      'capacitor://localhost',
+    ])
+  );
+
   app.use(
     cors({
-      origin: env.frontendUrl.split(',').map((s) => s.trim().replace(/\/+$/, '')),
+      origin: allowedOrigins,
       credentials: true,
     })
   );

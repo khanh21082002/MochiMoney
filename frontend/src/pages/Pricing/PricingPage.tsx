@@ -16,6 +16,7 @@ import { useToast } from '../../context/ToastContext';
 import { MochiMascot } from '../../components/mascot/MochiMascot';
 import { CuteProgressBar, ErrorState, LoadingState } from '../../components/common';
 import { formatCurrency, formatDateVN } from '../../utils/format';
+import { isNativeMobileApp } from '../../utils/nativeMobile';
 import { UserSubscription, UserUsage } from '../../types';
 import styles from './PricingPage.module.scss';
 
@@ -142,6 +143,7 @@ export const PricingPage: React.FC = () => {
   if (!data) return null;
 
   const { subscription, usage, plans, orders } = data;
+  const nativeApp = isNativeMobileApp();
   const aiPercent =
     usage.aiMonthlyLimit && usage.aiMonthlyLimit > 0
       ? Math.min(100, Math.round((usage.aiUsedThisMonth / usage.aiMonthlyLimit) * 100))
@@ -188,6 +190,11 @@ export const PricingPage: React.FC = () => {
       </section>
 
       {/* Current Quota Status */}
+      {nativeApp && !subscription.isPro && (
+        <Alert severity="info" sx={{ borderRadius: 3 }}>
+          Bạn đang sử dụng phiên bản ứng dụng di động Mochi Money. Bạn có thể kích hoạt <strong>Dùng thử Pro 14 ngày miễn phí</strong> ngay tại đây. Tính năng mua gói trực tiếp qua Google Play Billing đang được tích hợp cho bản phát hành chính thức.
+        </Alert>
+      )}
       <section className={styles.quotaGrid}>
         <div className={styles.quotaCard}>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: '0.9rem' }}>
@@ -296,6 +303,10 @@ export const PricingPage: React.FC = () => {
               {plan.id === 'FREE' ? (
                 <Button variant="outlined" disabled fullWidth>
                   {isCurrent ? 'Gói hiện tại' : 'Gói cơ bản'}
+                </Button>
+              ) : nativeApp ? (
+                <Button variant="outlined" size="large" fullWidth disabled>
+                  {isCurrent ? 'Đang sử dụng gói này' : 'Sắp mở qua Google Play'}
                 </Button>
               ) : (
                 <Button

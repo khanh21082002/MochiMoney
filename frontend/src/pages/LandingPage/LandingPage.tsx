@@ -198,7 +198,12 @@ export const LandingPage: React.FC = () => {
       </section>
 
       <footer className={styles.footer}>
-        Mochi Money • Quản lý chi tiêu cá nhân pastel ấm áp & chuyên nghiệp
+        <div>Mochi Money • Quản lý chi tiêu cá nhân pastel ấm áp & chuyên nghiệp</div>
+        <div style={{ marginTop: 8, display: 'flex', justifyContent: 'center', gap: 16 }}>
+          <a href="/privacy" style={{ color: 'var(--mochi-pink)', fontWeight: 700 }}>Chính sách bảo mật</a>
+          <span>•</span>
+          <a href="/terms" style={{ color: 'var(--mochi-pink)', fontWeight: 700 }}>Điều khoản sử dụng</a>
+        </div>
       </footer>
     </div>
   );

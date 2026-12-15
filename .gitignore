@@ -1,8 +1,22 @@
 node_modules/
 dist/
 .env
+.env.production.local
 *.log
+*.tsbuildinfo
 backend/uploads/*
 !backend/uploads/.gitkeep
 .DS_Store
 Thumbs.db
+
+# Android / Capacitor build artifacts & signing secrets
+frontend/android/app/build/
+frontend/android/build/
+frontend/android/.gradle/
+frontend/android/.idea/
+frontend/android/local.properties
+frontend/android/captures/
+*.keystore
+*.jks
+*.aab
+*.apk

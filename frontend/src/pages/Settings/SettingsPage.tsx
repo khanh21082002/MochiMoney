@@ -1,8 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
+  Alert,
   Avatar,
   Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   FormControl,
   FormControlLabel,
   InputLabel,
@@ -11,7 +16,7 @@ import {
   Switch,
   TextField,
 } from '@mui/material';
-import { Download, LogOut, Upload } from 'lucide-react';
+import { Download, LogOut, Trash2, Upload } from 'lucide-react';
 import { api, getApiErrorMessage, resolveAssetUrl } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useMochiTheme } from '../../context/ThemeContext';
@@ -29,6 +34,10 @@ export const SettingsPage: React.FC = () => {
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   const [prefs, setPrefs] = useState({
     currency: user?.settings?.currency || 'VND',
@@ -142,6 +151,23 @@ export const SettingsPage: React.FC = () => {
   const handleLogout = async () => {
     await logout();
     navigate('/login');
+  };
+
+  const handleDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deletePassword) return showToast('Vui lòng nhập mật khẩu để xác nhận', 'warning');
+    setDeletingAccount(true);
+    try {
+      const res = await api.delete('/settings/account', { data: { password: deletePassword } });
+      showToast(res.data.message || 'Đã xóa tài khoản vĩnh viễn');
+      setDeleteDialogOpen(false);
+      await logout();
+      navigate('/');
+    } catch (err) {
+      showToast(getApiErrorMessage(err), 'error');
+    } finally {
+      setDeletingAccount(false);
+    }
   };
 
   return (
@@ -279,12 +305,61 @@ export const SettingsPage: React.FC = () => {
             <input type="file" accept=".json,application/json" hidden onChange={handleRestore} />
           </Button>
         </div>
-        <div style={{ marginTop: 'auto', paddingTop: 12, borderTop: '1px dashed var(--mochi-border)' }}>
+        <div style={{ display: 'flex', gap: 14, fontSize: '0.86rem', fontWeight: 700, color: 'var(--mochi-pink)' }}>
+          <Link to="/privacy">Chính sách bảo mật</Link>
+          <span>•</span>
+          <Link to="/terms">Điều khoản sử dụng</Link>
+        </div>
+
+        <div style={{ marginTop: 'auto', paddingTop: 12, borderTop: '1px dashed var(--mochi-border)', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <Button variant="contained" color="error" startIcon={<LogOut size={16} />} onClick={handleLogout} fullWidth>
             Đăng xuất tài khoản
           </Button>
+          <Button
+            variant="text"
+            color="error"
+            size="small"
+            startIcon={<Trash2 size={15} />}
+            onClick={() => {
+              setDeletePassword('');
+              setDeleteDialogOpen(true);
+            }}
+            fullWidth
+          >
+            Xóa tài khoản vĩnh viễn
+          </Button>
         </div>
       </div>
+
+      {/* Permanent Self-Service Account Deletion Dialog */}
+      <Dialog open={deleteDialogOpen} onClose={() => !deletingAccount && setDeleteDialogOpen(false)} maxWidth="xs" fullWidth>
+        <form onSubmit={handleDeleteAccount}>
+          <DialogTitle sx={{ fontWeight: 800, color: 'var(--mochi-danger)' }}>
+            Xóa tài khoản vĩnh viễn?
+          </DialogTitle>
+          <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '8px !important' }}>
+            <Alert severity="error" sx={{ borderRadius: '14px' }}>
+              Hành động này không thể hoàn tác. Toàn bộ ví, giao dịch, ngân sách, mục tiêu, nhật ký, sổ nợ và chia bill nhóm sẽ bị xóa sạch.
+            </Alert>
+            <TextField
+              label="Nhập mật khẩu hiện tại để xác nhận"
+              type="password"
+              value={deletePassword}
+              onChange={(e) => setDeletePassword(e.target.value)}
+              required
+              fullWidth
+            />
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button onClick={() => setDeleteDialogOpen(false)} color="inherit" disabled={deletingAccount}>
+              Hủy
+            </Button>
+            <Button type="submit" variant="contained" color="error" disabled={deletingAccount}>
+              {deletingAccount ? 'Đang xóa...' : 'Xóa vĩnh viễn'}
+            </Button>
+          </DialogActions>
+        </form>
+      </Dialog>
     </div>
   );
 };

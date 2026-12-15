@@ -31,22 +31,29 @@ import {
   ArrowRight,
   ArrowUpRight,
   Camera,
+  Check,
   CheckCircle2,
+  Clock,
   Copy,
   Crown,
   Edit2,
+  Eye,
+  ImagePlus,
   Plus,
   QrCode,
   Receipt,
+  Search,
   Share2,
+  Smartphone,
   Sparkles,
   Trash2,
   Undo2,
   UserPlus,
   Users,
   Wand2,
+  XCircle,
 } from 'lucide-react';
-import { api, getApiErrorMessage } from '../../services/api';
+import { api, getApiErrorMessage, resolveAssetUrl } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { Category, Wallet } from '../../types';
@@ -60,7 +67,15 @@ import {
 import { MochiMascot } from '../../components/mascot/MochiMascot';
 import { formatCurrency, formatDateVN, PASTEL_PALETTE, toDateInputValue } from '../../utils/format';
 import { CategoryIcon } from '../../utils/icons';
+import { compressImageToDataUrl } from '../../utils/imageCompress';
 import styles from './GroupSplitPage.module.scss';
+
+interface AppUserCandidate {
+  id: string;
+  fullName: string;
+  email: string;
+  avatarUrl?: string | null;
+}
 
 interface GroupSummary {
   id: string;
@@ -68,11 +83,15 @@ interface GroupSummary {
   description?: string | null;
   icon: string;
   color: string;
+  isGroupOwner: boolean;
   memberCount: number;
+  linkedMemberCount?: number;
   expenseCount: number;
   totalSpent: number;
   ownerBalance: number;
+  myBalance?: number;
   pendingTransferCount: number;
+  pendingProofCount?: number;
   isSettled: boolean;
 }
 
@@ -80,6 +99,8 @@ interface MemberBalance {
   id: string;
   name: string;
   isOwner: boolean;
+  linkedUserId?: string | null;
+  linkedUser?: AppUserCandidate | null;
   bankId: string | null;
   bankAccountNo: string | null;
   avatarColor: string;
@@ -91,12 +112,30 @@ interface MemberBalance {
 interface SuggestedTransfer {
   fromMemberId: string;
   fromName: string;
+  fromLinkedUserId?: string | null;
   toMemberId: string;
   toName: string;
+  toLinkedUserId?: string | null;
   toBankId: string | null;
   toBankAccountNo: string | null;
   amount: number;
   qrUrl: string | null;
+  hasPendingProof?: boolean;
+  pendingSettlementId?: string | null;
+}
+
+interface SettlementItem {
+  id: string;
+  amount: number;
+  status: 'PENDING' | 'CONFIRMED' | 'REJECTED';
+  proofImageUrl?: string | null;
+  submittedByUserId?: string | null;
+  confirmedAt?: string | null;
+  settledAt: string;
+  note?: string | null;
+  canReview?: boolean;
+  fromMember: { id: string; name: string; linkedUserId?: string | null };
+  toMember: { id: string; name: string; linkedUserId?: string | null };
 }
 
 interface GroupDetail {
@@ -105,8 +144,11 @@ interface GroupDetail {
   description?: string | null;
   icon: string;
   color: string;
+  isGroupOwner: boolean;
+  currentUserMemberId?: string | null;
   totalSpent: number;
   isSettled: boolean;
+  pendingProofCount?: number;
   members: MemberBalance[];
   suggestedTransfers: SuggestedTransfer[];
   expenses: Array<{
@@ -116,17 +158,10 @@ interface GroupDetail {
     splitMethod: 'EQUAL' | 'EXACT' | 'PERCENT';
     expenseDate: string;
     note?: string | null;
-    paidBy: { id: string; name: string };
+    paidBy: { id: string; name: string; linkedUserId?: string | null };
     shares: Array<{ id: string; memberId: string; shareAmount: number; percentage?: number | null; member: { id: string; name: string } }>;
   }>;
-  settlements: Array<{
-    id: string;
-    amount: number;
-    settledAt: string;
-    note?: string | null;
-    fromMember: { id: string; name: string };
-    toMember: { id: string; name: string };
-  }>;
+  settlements: SettlementItem[];
 }
 
 const GROUP_PRESETS = [
@@ -192,7 +227,35 @@ export const GroupSplitPage: React.FC = () => {
 
   const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<MemberBalance | null>(null);
-  const [memberForm, setMemberForm] = useState({ name: '', bankId: '', bankAccountNo: '' });
+  const [memberAddMode, setMemberAddMode] = useState<'APP' | 'MANUAL'>('APP');
+  const [memberForm, setMemberForm] = useState({
+    name: '',
+    bankId: '',
+    bankAccountNo: '',
+    linkedUserId: '' as string,
+    linkedUserEmail: '' as string,
+  });
+
+  // Search registered Mochi Money app users (for Create Group & Add/Link Member)
+  const [createInvitedUsers, setCreateInvitedUsers] = useState<AppUserCandidate[]>([]);
+  const [userSearchQuery, setUserSearchQuery] = useState('');
+  const [userSearchResults, setUserSearchResults] = useState<AppUserCandidate[]>([]);
+  const [searchingUsers, setSearchingUsers] = useState(false);
+
+  // Payment proof submission & lightbox preview & review rejection
+  const [proofTransfer, setProofTransfer] = useState<SuggestedTransfer | null>(null);
+  const [proofImageDataUrl, setProofImageDataUrl] = useState<string | null>(null);
+  const [proofNote, setProofNote] = useState('');
+  const [proofSubmitting, setProofSubmitting] = useState(false);
+  const [previewProof, setPreviewProof] = useState<{
+    imageUrl: string;
+    title: string;
+    subtitle: string;
+    settlement?: SettlementItem;
+  } | null>(null);
+  const [rejectingSettlement, setRejectingSettlement] = useState<SettlementItem | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
 
   const [qrTransfer, setQrTransfer] = useState<SuggestedTransfer | null>(null);
   const [deletingGroupId, setDeletingGroupId] = useState<string | null>(null);
@@ -246,6 +309,26 @@ export const GroupSplitPage: React.FC = () => {
     else setDetail(null);
   }, [selectedId, loadDetail]);
 
+  useEffect(() => {
+    const q = userSearchQuery.trim();
+    if (q.length < 2) {
+      setUserSearchResults([]);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      setSearchingUsers(true);
+      try {
+        const res = await api.get('/groups/users/search', { params: { q } });
+        setUserSearchResults(res.data.data || []);
+      } catch {
+        setUserSearchResults([]);
+      } finally {
+        setSearchingUsers(false);
+      }
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [userSearchQuery]);
+
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -254,15 +337,30 @@ export const GroupSplitPage: React.FC = () => {
         .map((s) => s.trim())
         .filter(Boolean);
 
+      const membersPayload = [
+        ...createInvitedUsers.map((u) => ({
+          name: u.fullName,
+          linkedUserId: u.id,
+        })),
+        ...friendNames.map((name) => ({ name })),
+      ];
+
       const res = await api.post('/groups', {
         name: newGroupForm.name.trim(),
         description: newGroupForm.description.trim() || null,
         icon: newGroupForm.icon,
         color: newGroupForm.color,
-        members: friendNames.map((name) => ({ name })),
+        members: membersPayload,
       });
-      showToast(`Đã tạo nhóm "${newGroupForm.name}" thành công!`);
+      showToast(
+        createInvitedUsers.length > 0
+          ? `Đã tạo nhóm "${newGroupForm.name}" và gửi lời mời cho ${createInvitedUsers.length} bạn dùng Mochi Money!`
+          : `Đã tạo nhóm "${newGroupForm.name}" thành công!`
+      );
       setCreateGroupOpen(false);
+      setCreateInvitedUsers([]);
+      setUserSearchQuery('');
+      setUserSearchResults([]);
       setNewGroupForm({ name: '', description: '', icon: 'users', color: '#F7A8B8', friendsText: '' });
       await loadGroups(res.data.data.id);
     } catch (err) {
@@ -274,7 +372,10 @@ export const GroupSplitPage: React.FC = () => {
     if (!detail) return;
     setAiGroupInput('');
     setPaywallMsg('');
-    const owner = detail.members.find((m) => m.isOwner) || detail.members[0];
+    const me =
+      detail.members.find((m) => m.id === detail.currentUserMemberId) ||
+      detail.members.find((m) => m.isOwner) ||
+      detail.members[0];
     const allIds = detail.members.map((m) => m.id);
     const equalPct = allIds.length > 0 ? (100 / allIds.length).toFixed(1) : '100';
     const customMap: Record<string, string> = {};
@@ -287,7 +388,7 @@ export const GroupSplitPage: React.FC = () => {
     setExpForm({
       title: '',
       totalAmount: '',
-      paidByMemberId: owner?.id || '',
+      paidByMemberId: me?.id || '',
       splitMethod: 'EQUAL',
       expenseDate: toDateInputValue(),
       note: '',
@@ -426,29 +527,100 @@ export const GroupSplitPage: React.FC = () => {
     }
   };
 
-  const handleSettleTransfer = async (t: SuggestedTransfer) => {
-    if (!detail) return;
+  const openProofModal = (t: SuggestedTransfer) => {
+    setQrTransfer(null);
+    setProofTransfer(t);
+    setProofImageDataUrl(null);
+    setProofNote(`Thanh toán chia bill nhóm ${detail?.name || ''}`);
+  };
+
+  const handlePickProofImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
     try {
-      await api.post(`/groups/${detail.id}/settlements`, {
-        fromMemberId: t.fromMemberId,
-        toMemberId: t.toMemberId,
-        amount: t.amount,
-        note: `Thanh toán chia bill nhóm ${detail.name}`,
+      const compressed = await compressImageToDataUrl(file, 1080, 0.78);
+      setProofImageDataUrl(compressed);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể xử lý ảnh chụp bill', 'error');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleSubmitProofSettlement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail || !proofTransfer) return;
+    setProofSubmitting(true);
+    try {
+      const res = await api.post(`/groups/${detail.id}/settlements`, {
+        fromMemberId: proofTransfer.fromMemberId,
+        toMemberId: proofTransfer.toMemberId,
+        amount: proofTransfer.amount,
+        note: proofNote.trim() || `Thanh toán chia bill nhóm ${detail.name}`,
+        proofImageUrl: proofImageDataUrl || null,
       });
-      setQrTransfer(null);
+      const needsConfirm = Boolean(res.data.data?.needsReceiverConfirm);
+      setProofTransfer(null);
+      setProofImageDataUrl(null);
       const updatedRes = await api.get(`/groups/${detail.id}`);
       const nextDetail: GroupDetail = updatedRes.data.data;
       setDetail(nextDetail);
       loadGroups(detail.id);
 
-      if (nextDetail.isSettled) {
+      if (needsConfirm) {
+        showToast(
+          `Đã gửi ảnh xác nhận chuyển khoản cho ${proofTransfer.toName}! Bạn ấy sẽ nhận được thông báo ngay.`
+        );
+      } else if (nextDetail.isSettled) {
         confetti({ particleCount: 110, spread: 75, origin: { y: 0.6 } });
         showToast('Tuyệt vời! Nhóm đã chốt sổ thanh toán xong 100%!');
       } else {
-        showToast(`Đã ghi nhận ${t.fromName} trả ${formatCurrency(t.amount, currency)} cho ${t.toName}!`);
+        showToast(
+          `Đã ghi nhận ${proofTransfer.fromName} trả ${formatCurrency(proofTransfer.amount, currency)} cho ${proofTransfer.toName}!`
+        );
       }
     } catch (err) {
       showToast(getApiErrorMessage(err), 'error');
+    } finally {
+      setProofSubmitting(false);
+    }
+  };
+
+  const handleReviewSettlement = async (
+    settlementId: string,
+    action: 'CONFIRM' | 'REJECT',
+    reason?: string
+  ) => {
+    if (!detail) return;
+    setReviewingId(settlementId);
+    try {
+      await api.patch(`/groups/${detail.id}/settlements/${settlementId}/review`, {
+        action,
+        ...(reason ? { reason } : {}),
+      });
+      setRejectingSettlement(null);
+      setRejectReason('');
+      setPreviewProof(null);
+
+      const updatedRes = await api.get(`/groups/${detail.id}`);
+      const nextDetail: GroupDetail = updatedRes.data.data;
+      setDetail(nextDetail);
+      loadGroups(detail.id);
+
+      if (action === 'CONFIRM') {
+        if (nextDetail.isSettled) {
+          confetti({ particleCount: 120, spread: 80, origin: { y: 0.6 } });
+          showToast('Đã xác nhận nhận tiền! Nhóm đã chốt sổ 100%!');
+        } else {
+          showToast('Đã xác nhận nhận tiền thành công! Số dư nhóm đã được cập nhật.');
+        }
+      } else {
+        showToast('Đã từ chối xác nhận và gửi thông báo để bạn ấy kiểm tra lại.', 'info');
+      }
+    } catch (err) {
+      showToast(getApiErrorMessage(err), 'error');
+    } finally {
+      setReviewingId(null);
     }
   };
 
@@ -464,12 +636,22 @@ export const GroupSplitPage: React.FC = () => {
   };
 
   const openMemberModal = (m?: MemberBalance) => {
+    setUserSearchQuery('');
+    setUserSearchResults([]);
     if (m) {
       setEditingMember(m);
-      setMemberForm({ name: m.name, bankId: m.bankId || '', bankAccountNo: m.bankAccountNo || '' });
+      setMemberAddMode(m.linkedUserId ? 'APP' : 'MANUAL');
+      setMemberForm({
+        name: m.name,
+        bankId: m.bankId || '',
+        bankAccountNo: m.bankAccountNo || '',
+        linkedUserId: m.linkedUserId || '',
+        linkedUserEmail: m.linkedUser?.email || '',
+      });
     } else {
       setEditingMember(null);
-      setMemberForm({ name: '', bankId: '', bankAccountNo: '' });
+      setMemberAddMode('APP');
+      setMemberForm({ name: '', bankId: '', bankAccountNo: '', linkedUserId: '', linkedUserEmail: '' });
     }
     setMemberModalOpen(true);
   };
@@ -478,17 +660,30 @@ export const GroupSplitPage: React.FC = () => {
     e.preventDefault();
     if (!detail) return;
     try {
-      const payload = {
-        name: memberForm.name.trim(),
+      const payload: Record<string, unknown> = {
+        name: memberForm.name.trim() || undefined,
         bankId: memberForm.bankId.trim() || null,
         bankAccountNo: memberForm.bankAccountNo.trim() || null,
       };
+      if (memberForm.linkedUserId) {
+        payload.linkedUserId = memberForm.linkedUserId;
+      } else if (memberAddMode === 'APP' && memberForm.linkedUserEmail.trim()) {
+        payload.linkedUserEmail = memberForm.linkedUserEmail.trim();
+      }
+
       if (editingMember) {
         await api.put(`/groups/${detail.id}/members/${editingMember.id}`, payload);
         showToast('Đã cập nhật thông tin thành viên & tài khoản VietQR!');
       } else {
+        if (memberAddMode === 'APP' && !payload.linkedUserId && !payload.linkedUserEmail) {
+          return showToast('Hãy tìm chọn bạn dùng Mochi Money hoặc nhập email tài khoản của bạn ấy!', 'warning');
+        }
         await api.post(`/groups/${detail.id}/members`, payload);
-        showToast(`Đã thêm "${payload.name}" vào nhóm!`);
+        showToast(
+          payload.linkedUserId || payload.linkedUserEmail
+            ? 'Đã thêm bạn cùng dùng Mochi Money vào nhóm & gửi thông báo!'
+            : `Đã thêm "${memberForm.name.trim()}" vào nhóm!`
+        );
       }
       setMemberModalOpen(false);
       await Promise.all([loadGroups(detail.id), loadDetail(detail.id)]);
@@ -645,7 +840,18 @@ export const GroupSplitPage: React.FC = () => {
                       </span>
                     </div>
                   </div>
-                  {g.isSettled && <Chip label="Đã xong" size="small" color="success" />}
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>
+                    {!g.isGroupOwner && <Chip label="Được mời" size="small" color="secondary" variant="outlined" />}
+                    {(g.pendingProofCount ?? 0) > 0 && (
+                      <Chip
+                        icon={<Clock size={12} />}
+                        label={`${g.pendingProofCount} chờ duyệt`}
+                        size="small"
+                        color="warning"
+                      />
+                    )}
+                    {g.isSettled && <Chip label="Đã xong" size="small" color="success" />}
+                  </div>
                 </div>
 
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', fontWeight: 700 }}>
@@ -699,24 +905,173 @@ export const GroupSplitPage: React.FC = () => {
                     </div>
 
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        startIcon={<UserPlus size={15} />}
+                        onClick={() => openMemberModal()}
+                      >
+                        Mời bạn dùng app
+                      </Button>
                       <Button variant="outlined" size="small" startIcon={<Share2 size={15} />} onClick={handleCopyZaloSummary}>
                         Copy gửi Zalo
                       </Button>
                       <Button variant="contained" size="small" startIcon={<Plus size={16} />} onClick={openAddExpense}>
                         Thêm khoản chi
                       </Button>
-                      <Tooltip title="Xóa nhóm">
-                        <IconButton size="small" color="error" onClick={() => setDeletingGroupId(detail.id)}>
-                          <Trash2 size={17} />
-                        </IconButton>
-                      </Tooltip>
+                      {detail.isGroupOwner && (
+                        <Tooltip title="Xóa nhóm">
+                          <IconButton size="small" color="error" onClick={() => setDeletingGroupId(detail.id)}>
+                            <Trash2 size={17} />
+                          </IconButton>
+                        </Tooltip>
+                      )}
                     </div>
                   </div>
                 </div>
 
+                {/* Pending Payment Proofs Banner */}
+                {detail.settlements.some((s) => s.status === 'PENDING') && (
+                  <div className={styles.pendingCard}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <strong style={{ fontSize: '1.02rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <Clock size={18} color="#D97706" />
+                        Chuyển khoản đang chờ xác nhận ({detail.settlements.filter((s) => s.status === 'PENDING').length})
+                      </strong>
+                      <Chip label="Kiểm tra ảnh bill trước khi xác nhận" size="small" color="warning" variant="outlined" />
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      {detail.settlements
+                        .filter((s) => s.status === 'PENDING')
+                        .map((st) => {
+                          const imgSrc = resolveAssetUrl(st.proofImageUrl);
+                          return (
+                            <div key={st.id} className={styles.proofRow}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 220 }}>
+                                {imgSrc ? (
+                                  <button
+                                    type="button"
+                                    className={styles.proofThumbBtn}
+                                    title="Bấm xem ảnh bill chuyển khoản"
+                                    onClick={() =>
+                                      setPreviewProof({
+                                        imageUrl: imgSrc,
+                                        title: `${st.fromMember.name} ➔ ${st.toMember.name} (${formatCurrency(st.amount, currency)})`,
+                                        subtitle: `${formatDateVN(st.settledAt, 'DD/MM/YYYY HH:mm')}${st.note ? ` • ${st.note}` : ''}`,
+                                        settlement: st,
+                                      })
+                                    }
+                                  >
+                                    <img src={imgSrc} alt="Ảnh chuyển khoản" />
+                                  </button>
+                                ) : (
+                                  <div
+                                    style={{
+                                      width: 52,
+                                      height: 52,
+                                      borderRadius: 12,
+                                      background: 'var(--mochi-lavender-soft)',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    <Receipt size={22} color="var(--mochi-lavender)" />
+                                  </div>
+                                )}
+
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    <strong>{st.fromMember.name}</strong>
+                                    <ArrowRight size={14} color="var(--mochi-pink)" />
+                                    <strong>{st.toMember.name}</strong>
+                                    <Chip
+                                      label={formatCurrency(st.amount, currency)}
+                                      size="small"
+                                      color="warning"
+                                      sx={{ fontWeight: 800 }}
+                                    />
+                                  </div>
+                                  <div style={{ fontSize: '0.8rem', color: 'var(--mochi-text-secondary)', marginTop: 3 }}>
+                                    {formatDateVN(st.settledAt, 'DD/MM/YYYY HH:mm')}
+                                    {st.note ? ` • ${st.note}` : ''}
+                                  </div>
+                                  {imgSrc && (
+                                    <Button
+                                      size="small"
+                                      startIcon={<Eye size={13} />}
+                                      sx={{ mt: 0.4, px: 0.8, py: 0.1, fontSize: '0.76rem' }}
+                                      onClick={() =>
+                                        setPreviewProof({
+                                          imageUrl: imgSrc,
+                                          title: `${st.fromMember.name} ➔ ${st.toMember.name} (${formatCurrency(st.amount, currency)})`,
+                                          subtitle: `${formatDateVN(st.settledAt, 'DD/MM/YYYY HH:mm')}${st.note ? ` • ${st.note}` : ''}`,
+                                          settlement: st,
+                                        })
+                                      }
+                                    >
+                                      Xem ảnh chụp bill
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                                {st.canReview ? (
+                                  <>
+                                    <Button
+                                      size="small"
+                                      variant="contained"
+                                      color="success"
+                                      disabled={reviewingId === st.id}
+                                      startIcon={<Check size={15} />}
+                                      onClick={() => handleReviewSettlement(st.id, 'CONFIRM')}
+                                    >
+                                      Đã nhận tiền
+                                    </Button>
+                                    <Button
+                                      size="small"
+                                      variant="outlined"
+                                      color="error"
+                                      disabled={reviewingId === st.id}
+                                      startIcon={<XCircle size={15} />}
+                                      onClick={() => {
+                                        setRejectingSettlement(st);
+                                        setRejectReason('');
+                                      }}
+                                    >
+                                      Chưa nhận
+                                    </Button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Chip
+                                      icon={<Clock size={13} />}
+                                      label={`Chờ ${st.toMember.name} xác nhận`}
+                                      size="small"
+                                      color="warning"
+                                      variant="outlined"
+                                    />
+                                    <Tooltip title="Hủy gửi xác nhận này">
+                                      <IconButton size="small" color="error" onClick={() => handleUndoSettlement(st.id)}>
+                                        <Undo2 size={15} />
+                                      </IconButton>
+                                    </Tooltip>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Suggested Optimal Transfers */}
                 <div className={styles.card}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                     <strong style={{ fontSize: '1.04rem' }}>
                       Gợi ý chuyển khoản tối ưu ({detail.suggestedTransfers.length} lượt)
                     </strong>
@@ -731,41 +1086,52 @@ export const GroupSplitPage: React.FC = () => {
                     </Alert>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      {detail.suggestedTransfers.map((t, idx) => (
-                        <div key={`${t.fromMemberId}-${t.toMemberId}-${idx}`} className={styles.transferRow}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                            <strong>{t.fromName}</strong>
-                            <ArrowRight size={16} color="var(--mochi-pink)" />
-                            <strong>{t.toName}</strong>
-                            <Chip
-                              label={formatCurrency(t.amount, currency)}
-                              color="primary"
-                              size="small"
-                              sx={{ fontWeight: 800 }}
-                            />
-                          </div>
+                      {detail.suggestedTransfers.map((t, idx) => {
+                        const isReceiverAppUser = Boolean(t.toLinkedUserId && t.toLinkedUserId !== user?.id);
+                        return (
+                          <div key={`${t.fromMemberId}-${t.toMemberId}-${idx}`} className={styles.transferRow}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                              <strong>{t.fromName}</strong>
+                              <ArrowRight size={16} color="var(--mochi-pink)" />
+                              <strong>{t.toName}</strong>
+                              <Chip
+                                label={formatCurrency(t.amount, currency)}
+                                color="primary"
+                                size="small"
+                                sx={{ fontWeight: 800 }}
+                              />
+                              {t.hasPendingProof && (
+                                <Chip
+                                  icon={<Clock size={12} />}
+                                  label="Đã gửi bill • Chờ duyệt"
+                                  size="small"
+                                  color="warning"
+                                />
+                              )}
+                            </div>
 
-                          <div style={{ display: 'flex', gap: 8 }}>
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              startIcon={<QrCode size={15} />}
-                              onClick={() => setQrTransfer(t)}
-                            >
-                              VietQR
-                            </Button>
-                            <Button
-                              size="small"
-                              variant="contained"
-                              color="success"
-                              startIcon={<CheckCircle2 size={15} />}
-                              onClick={() => handleSettleTransfer(t)}
-                            >
-                              Đã trả
-                            </Button>
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                startIcon={<QrCode size={15} />}
+                                onClick={() => setQrTransfer(t)}
+                              >
+                                VietQR
+                              </Button>
+                              <Button
+                                size="small"
+                                variant="contained"
+                                color={isReceiverAppUser ? 'primary' : 'success'}
+                                startIcon={isReceiverAppUser ? <ImagePlus size={15} /> : <CheckCircle2 size={15} />}
+                                onClick={() => openProofModal(t)}
+                              >
+                                {isReceiverAppUser ? 'Gửi ảnh đã CK' : 'Đã trả / Đính ảnh'}
+                              </Button>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -844,53 +1210,79 @@ export const GroupSplitPage: React.FC = () => {
                   {/* TAB 1: Members */}
                   {detailTab === 1 && (
                     <div className={styles.memberGrid}>
-                      {detail.members.map((m) => (
-                        <div key={m.id} className={styles.memberCard}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                              <Avatar sx={{ width: 34, height: 34, bgcolor: m.avatarColor, fontWeight: 800, fontSize: '0.88rem' }}>
-                                {m.name[0]?.toUpperCase()}
-                              </Avatar>
-                              <div>
-                                <strong>{m.name}</strong>
-                                {m.bankId && m.bankAccountNo && (
-                                  <div style={{ fontSize: '0.75rem', color: 'var(--mochi-text-muted)' }}>
-                                    {m.bankId} • {m.bankAccountNo}
+                      {detail.members.map((m) => {
+                        const isMe = m.id === detail.currentUserMemberId;
+                        const canEditMember = detail.isGroupOwner || isMe;
+                        return (
+                          <div key={m.id} className={styles.memberCard}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                                <Avatar
+                                  src={resolveAssetUrl(m.linkedUser?.avatarUrl)}
+                                  sx={{ width: 36, height: 36, bgcolor: m.avatarColor, fontWeight: 800, fontSize: '0.88rem' }}
+                                >
+                                  {m.name[0]?.toUpperCase()}
+                                </Avatar>
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    <strong>{m.name}</strong>
+                                    {m.linkedUser && (
+                                      <Chip
+                                        icon={<Smartphone size={11} />}
+                                        label="Dùng app"
+                                        size="small"
+                                        color="success"
+                                        variant="outlined"
+                                        sx={{ height: 20, fontSize: '0.7rem' }}
+                                      />
+                                    )}
                                   </div>
-                                )}
+                                  {m.linkedUser?.email && (
+                                    <div style={{ fontSize: '0.74rem', color: 'var(--mochi-text-muted)', wordBreak: 'break-all' }}>
+                                      {m.linkedUser.email}
+                                    </div>
+                                  )}
+                                  {m.bankId && m.bankAccountNo && (
+                                    <div style={{ fontSize: '0.75rem', color: 'var(--mochi-text-secondary)', marginTop: 2 }}>
+                                      {m.bankId} • {m.bankAccountNo}
+                                    </div>
+                                  )}
+                                </div>
                               </div>
+                              {canEditMember && (
+                                <Tooltip title="Sửa thông tin / Liên kết app / VietQR">
+                                  <IconButton size="small" onClick={() => openMemberModal(m)}>
+                                    <Edit2 size={15} />
+                                  </IconButton>
+                                </Tooltip>
+                              )}
                             </div>
-                            <Tooltip title="Sửa tên / Thêm số TK VietQR">
-                              <IconButton size="small" onClick={() => openMemberModal(m)}>
-                                <Edit2 size={15} />
-                              </IconButton>
-                            </Tooltip>
-                          </div>
 
-                          <div style={{ fontSize: '0.83rem', color: 'var(--mochi-text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
-                            <span>Đã ứng: {formatCurrency(m.totalPaid, currency)}</span>
-                            <span>Phần chia: {formatCurrency(m.totalShare, currency)}</span>
+                            <div style={{ fontSize: '0.83rem', color: 'var(--mochi-text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
+                              <span>Đã ứng: {formatCurrency(m.totalPaid, currency)}</span>
+                              <span>Phần chia: {formatCurrency(m.totalShare, currency)}</span>
+                            </div>
+                            <div
+                              style={{
+                                fontWeight: 800,
+                                fontSize: '0.92rem',
+                                color:
+                                  m.netBalance > 0
+                                    ? 'var(--mochi-mint)'
+                                    : m.netBalance < 0
+                                    ? 'var(--mochi-danger)'
+                                    : 'var(--mochi-text-muted)',
+                              }}
+                            >
+                              {m.netBalance > 0
+                                ? `Được nhận lại: +${formatCurrency(m.netBalance, currency)}`
+                                : m.netBalance < 0
+                                ? `Cần trả thêm: ${formatCurrency(m.netBalance, currency)}`
+                                : 'Đã cân bằng (0đ)'}
+                            </div>
                           </div>
-                          <div
-                            style={{
-                              fontWeight: 800,
-                              fontSize: '0.92rem',
-                              color:
-                                m.netBalance > 0
-                                  ? 'var(--mochi-mint)'
-                                  : m.netBalance < 0
-                                  ? 'var(--mochi-danger)'
-                                  : 'var(--mochi-text-muted)',
-                            }}
-                          >
-                            {m.netBalance > 0
-                              ? `Được nhận lại: +${formatCurrency(m.netBalance, currency)}`
-                              : m.netBalance < 0
-                              ? `Cần trả thêm: ${formatCurrency(m.netBalance, currency)}`
-                              : 'Đã cân bằng (0đ)'}
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
 
@@ -902,22 +1294,105 @@ export const GroupSplitPage: React.FC = () => {
                       </div>
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                        {detail.settlements.map((st) => (
-                          <div key={st.id} className={styles.transferRow}>
-                            <div>
-                              <strong>{st.fromMember.name}</strong> đã trả <strong>{st.toMember.name}</strong>{' '}
-                              <Chip label={formatCurrency(st.amount, currency)} color="success" size="small" />
-                              <div style={{ fontSize: '0.78rem', color: 'var(--mochi-text-muted)', marginTop: 4 }}>
-                                {formatDateVN(st.settledAt, 'DD/MM/YYYY HH:mm')}
+                        {detail.settlements.map((st) => {
+                          const imgSrc = resolveAssetUrl(st.proofImageUrl);
+                          const statusChip =
+                            st.status === 'CONFIRMED'
+                              ? { label: 'Đã xác nhận', color: 'success' as const }
+                              : st.status === 'PENDING'
+                              ? { label: 'Chờ xác nhận', color: 'warning' as const }
+                              : { label: 'Đã từ chối', color: 'error' as const };
+                          const canUndo =
+                            detail.isGroupOwner ||
+                            st.toMember.linkedUserId === user?.id ||
+                            (st.submittedByUserId === user?.id && st.status !== 'CONFIRMED');
+
+                          return (
+                            <div key={st.id} className={styles.transferRow}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 220 }}>
+                                {imgSrc && (
+                                  <button
+                                    type="button"
+                                    className={styles.proofThumbBtn}
+                                    title="Bấm phóng to ảnh bill"
+                                    onClick={() =>
+                                      setPreviewProof({
+                                        imageUrl: imgSrc,
+                                        title: `${st.fromMember.name} ➔ ${st.toMember.name} (${formatCurrency(st.amount, currency)})`,
+                                        subtitle: `${formatDateVN(st.settledAt, 'DD/MM/YYYY HH:mm')}${st.note ? ` • ${st.note}` : ''}`,
+                                        settlement: st,
+                                      })
+                                    }
+                                  >
+                                    <img src={imgSrc} alt="Ảnh bill chuyển khoản" />
+                                  </button>
+                                )}
+                                <div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    <strong>{st.fromMember.name}</strong> trả <strong>{st.toMember.name}</strong>
+                                    <Chip label={formatCurrency(st.amount, currency)} color={statusChip.color} size="small" />
+                                    <Chip label={statusChip.label} color={statusChip.color} variant="outlined" size="small" />
+                                  </div>
+                                  <div style={{ fontSize: '0.78rem', color: 'var(--mochi-text-muted)', marginTop: 4 }}>
+                                    {formatDateVN(st.settledAt, 'DD/MM/YYYY HH:mm')}
+                                    {st.note ? ` • ${st.note}` : ''}
+                                  </div>
+                                  {imgSrc && (
+                                    <Button
+                                      size="small"
+                                      startIcon={<Eye size={13} />}
+                                      sx={{ mt: 0.3, px: 0.6, py: 0, fontSize: '0.75rem' }}
+                                      onClick={() =>
+                                        setPreviewProof({
+                                          imageUrl: imgSrc,
+                                          title: `${st.fromMember.name} ➔ ${st.toMember.name} (${formatCurrency(st.amount, currency)})`,
+                                          subtitle: `${formatDateVN(st.settledAt, 'DD/MM/YYYY HH:mm')}${st.note ? ` • ${st.note}` : ''}`,
+                                          settlement: st,
+                                        })
+                                      }
+                                    >
+                                      Xem ảnh bill
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                {st.canReview && (
+                                  <>
+                                    <Button
+                                      size="small"
+                                      variant="contained"
+                                      color="success"
+                                      disabled={reviewingId === st.id}
+                                      onClick={() => handleReviewSettlement(st.id, 'CONFIRM')}
+                                    >
+                                      Xác nhận
+                                    </Button>
+                                    <Button
+                                      size="small"
+                                      variant="outlined"
+                                      color="error"
+                                      disabled={reviewingId === st.id}
+                                      onClick={() => {
+                                        setRejectingSettlement(st);
+                                        setRejectReason('');
+                                      }}
+                                    >
+                                      Từ chối
+                                    </Button>
+                                  </>
+                                )}
+                                {canUndo && (
+                                  <Tooltip title="Hoàn tác">
+                                    <IconButton size="small" color="error" onClick={() => handleUndoSettlement(st.id)}>
+                                      <Undo2 size={16} />
+                                    </IconButton>
+                                  </Tooltip>
+                                )}
                               </div>
                             </div>
-                            <Tooltip title="Hoàn tác">
-                              <IconButton size="small" color="error" onClick={() => handleUndoSettlement(st.id)}>
-                                <Undo2 size={16} />
-                              </IconButton>
-                            </Tooltip>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )
                   )}
@@ -957,10 +1432,77 @@ export const GroupSplitPage: React.FC = () => {
               onChange={(e) => setNewGroupForm({ ...newGroupForm, description: e.target.value })}
               fullWidth
             />
+            <div className={styles.userSearchBox}>
+              <div style={{ fontSize: '0.84rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Smartphone size={15} color="var(--mochi-pink)" />
+                Mời bạn cùng dùng Mochi Money (nhận thông báo & gửi ảnh bill qua app)
+              </div>
+              <TextField
+                size="small"
+                placeholder="Tìm theo email hoặc họ tên bạn bè trên app..."
+                value={userSearchQuery}
+                onChange={(e) => setUserSearchQuery(e.target.value)}
+                InputProps={{ startAdornment: <Search size={15} style={{ marginRight: 6, opacity: 0.6 }} /> }}
+                fullWidth
+              />
+              {createInvitedUsers.length > 0 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {createInvitedUsers.map((u) => (
+                    <Chip
+                      key={u.id}
+                      color="secondary"
+                      size="small"
+                      label={`${u.fullName} (${u.email})`}
+                      onDelete={() => setCreateInvitedUsers((prev) => prev.filter((x) => x.id !== u.id))}
+                    />
+                  ))}
+                </div>
+              )}
+              {userSearchQuery.trim().length >= 2 && (
+                <div className={styles.userSearchList}>
+                  {searchingUsers ? (
+                    <span style={{ fontSize: '0.8rem', color: 'var(--mochi-text-muted)' }}>Đang tìm tài khoản...</span>
+                  ) : userSearchResults.length === 0 ? (
+                    <span style={{ fontSize: '0.8rem', color: 'var(--mochi-text-muted)' }}>
+                      Không tìm thấy tài khoản nào khớp "{userSearchQuery}".
+                    </span>
+                  ) : (
+                    userSearchResults.map((u) => {
+                      const added = createInvitedUsers.some((x) => x.id === u.id);
+                      return (
+                        <div
+                          key={u.id}
+                          className={styles.userSearchItem}
+                          onClick={() => {
+                            if (!added) {
+                              setCreateInvitedUsers((prev) => [...prev, u]);
+                              setUserSearchQuery('');
+                              setUserSearchResults([]);
+                            }
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                            <Avatar src={resolveAssetUrl(u.avatarUrl)} sx={{ width: 28, height: 28, fontSize: '0.8rem' }}>
+                              {u.fullName[0]?.toUpperCase()}
+                            </Avatar>
+                            <div style={{ minWidth: 0 }}>
+                              <strong style={{ display: 'block', fontSize: '0.85rem' }}>{u.fullName}</strong>
+                              <span style={{ fontSize: '0.75rem', color: 'var(--mochi-text-muted)' }}>{u.email}</span>
+                            </div>
+                          </div>
+                          <Chip label={added ? 'Đã chọn' : '+ Mời'} size="small" color={added ? 'default' : 'primary'} />
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
             <TextField
-              label="Danh sách bạn bè (ngăn cách bằng dấu phẩy)"
-              placeholder="VD: Minh Thư, Hoàng Nam, Khánh Linh"
-              helperText="Mochi tự động thêm bạn làm thành viên đầu tiên của nhóm."
+              label="Hoặc nhập thêm bạn ngoài app (ngăn cách bằng dấu phẩy)"
+              placeholder="VD: Minh Thư, Hoàng Nam"
+              helperText="Mochi tự động thêm bạn làm trưởng nhóm."
               value={newGroupForm.friendsText}
               onChange={(e) => setNewGroupForm({ ...newGroupForm, friendsText: e.target.value })}
               multiline
@@ -1274,18 +1816,114 @@ export const GroupSplitPage: React.FC = () => {
         </form>
       </Dialog>
 
-      {/* Member Add / Edit Bank Modal */}
+      {/* Member Add / Edit Bank / Link App User Modal */}
       <Dialog open={memberModalOpen} onClose={() => setMemberModalOpen(false)} maxWidth="xs" fullWidth>
         <form onSubmit={handleSaveMember}>
           <DialogTitle sx={{ fontWeight: 800 }}>
             {editingMember ? 'Cập nhật thành viên & VietQR' : 'Thêm thành viên vào nhóm'}
           </DialogTitle>
           <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '12px !important' }}>
+            {!editingMember && (
+              <ToggleButtonGroup
+                value={memberAddMode}
+                exclusive
+                fullWidth
+                size="small"
+                onChange={(_, v) => {
+                  if (v) {
+                    setMemberAddMode(v);
+                    setMemberForm((prev) => ({ ...prev, linkedUserId: '', linkedUserEmail: '' }));
+                  }
+                }}
+              >
+                <ToggleButton value="APP">
+                  <Smartphone size={14} style={{ marginRight: 6 }} />
+                  Bạn dùng app
+                </ToggleButton>
+                <ToggleButton value="MANUAL">
+                  <UserPlus size={14} style={{ marginRight: 6 }} />
+                  Ngoài app
+                </ToggleButton>
+              </ToggleButtonGroup>
+            )}
+
+            {((!editingMember && memberAddMode === 'APP') ||
+              (editingMember && detail?.isGroupOwner && !editingMember.isOwner && !editingMember.linkedUserId)) && (
+              <div className={styles.userSearchBox}>
+                <div style={{ fontSize: '0.82rem', fontWeight: 700 }}>
+                  {editingMember
+                    ? 'Liên kết thành viên này với tài khoản Mochi Money (tùy chọn)'
+                    : 'Tìm tài khoản Mochi Money theo email hoặc tên'}
+                </div>
+                <TextField
+                  size="small"
+                  placeholder="Nhập email hoặc tên bạn bè..."
+                  value={userSearchQuery}
+                  onChange={(e) => {
+                    setUserSearchQuery(e.target.value);
+                    setMemberForm((prev) => ({ ...prev, linkedUserEmail: e.target.value, linkedUserId: '' }));
+                  }}
+                  InputProps={{ startAdornment: <Search size={15} style={{ marginRight: 6, opacity: 0.6 }} /> }}
+                  fullWidth
+                />
+                {memberForm.linkedUserId && (
+                  <Chip
+                    color="success"
+                    size="small"
+                    label={`Đã chọn: ${memberForm.name} (${memberForm.linkedUserEmail})`}
+                    onDelete={() =>
+                      setMemberForm((prev) => ({ ...prev, linkedUserId: '', linkedUserEmail: '' }))
+                    }
+                  />
+                )}
+                {userSearchQuery.trim().length >= 2 && !memberForm.linkedUserId && (
+                  <div className={styles.userSearchList}>
+                    {searchingUsers ? (
+                      <span style={{ fontSize: '0.8rem', color: 'var(--mochi-text-muted)' }}>Đang tìm...</span>
+                    ) : userSearchResults.length === 0 ? (
+                      <span style={{ fontSize: '0.8rem', color: 'var(--mochi-text-muted)' }}>
+                        Chưa thấy tài khoản khớp "{userSearchQuery}".
+                      </span>
+                    ) : (
+                      userSearchResults.map((u) => (
+                        <div
+                          key={u.id}
+                          className={styles.userSearchItem}
+                          onClick={() => {
+                            setMemberForm((prev) => ({
+                              ...prev,
+                              name: prev.name || u.fullName,
+                              linkedUserId: u.id,
+                              linkedUserEmail: u.email,
+                            }));
+                            setUserSearchQuery('');
+                            setUserSearchResults([]);
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                            <Avatar src={resolveAssetUrl(u.avatarUrl)} sx={{ width: 28, height: 28, fontSize: '0.8rem' }}>
+                              {u.fullName[0]?.toUpperCase()}
+                            </Avatar>
+                            <div style={{ minWidth: 0 }}>
+                              <strong style={{ display: 'block', fontSize: '0.84rem' }}>{u.fullName}</strong>
+                              <span style={{ fontSize: '0.74rem', color: 'var(--mochi-text-muted)' }}>{u.email}</span>
+                            </div>
+                          </div>
+                          <Chip label="Chọn" size="small" color="primary" />
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             <TextField
-              label="Tên thành viên"
+              label="Tên hiển thị trong nhóm"
+              placeholder={memberAddMode === 'APP' ? 'Tự điền theo tên tài khoản' : 'VD: Minh Thư'}
               value={memberForm.name}
               onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })}
-              required
+              required={Boolean(editingMember) || memberAddMode === 'MANUAL'}
               fullWidth
             />
             <FormControl fullWidth size="small">
@@ -1316,7 +1954,7 @@ export const GroupSplitPage: React.FC = () => {
               Hủy
             </Button>
             <Button type="submit" variant="contained">
-              Lưu thành viên
+              {editingMember ? 'Lưu thay đổi' : memberAddMode === 'APP' ? 'Mời vào nhóm' : 'Lưu thành viên'}
             </Button>
           </DialogActions>
         </form>
@@ -1367,10 +2005,183 @@ export const GroupSplitPage: React.FC = () => {
             Đóng
           </Button>
           {qrTransfer && (
-            <Button variant="contained" color="success" onClick={() => handleSettleTransfer(qrTransfer)}>
-              Đánh dấu đã trả
+            <Button
+              variant="contained"
+              color="primary"
+              startIcon={<ImagePlus size={16} />}
+              onClick={() => openProofModal(qrTransfer)}
+            >
+              Gửi ảnh đã CK
             </Button>
           )}
+        </DialogActions>
+      </Dialog>
+
+      {/* Submit Transfer Proof Screenshot Modal */}
+      <Dialog open={Boolean(proofTransfer)} onClose={() => !proofSubmitting && setProofTransfer(null)} maxWidth="xs" fullWidth>
+        <form onSubmit={handleSubmitProofSettlement}>
+          <DialogTitle sx={{ fontWeight: 800 }}>Gửi xác nhận & ảnh chụp bill chuyển khoản</DialogTitle>
+          {proofTransfer && (
+            <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '8px !important' }}>
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: 14,
+                  background: 'var(--mochi-pink-soft)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                }}
+              >
+                <span style={{ fontSize: '0.9rem' }}>
+                  <strong>{proofTransfer.fromName}</strong> ➔ <strong>{proofTransfer.toName}</strong>
+                </span>
+                <strong style={{ fontSize: '1.1rem', color: 'var(--mochi-pink)' }}>
+                  {formatCurrency(proofTransfer.amount, currency)}
+                </strong>
+              </div>
+
+              {proofTransfer.toLinkedUserId && proofTransfer.toLinkedUserId !== user?.id && (
+                <Alert severity="info" sx={{ borderRadius: '12px', fontSize: '0.82rem' }}>
+                  Ảnh chụp chuyển khoản sẽ được gửi kèm thông báo cho <strong>{proofTransfer.toName}</strong> để họ xem bill và bấm xác nhận đã nhận tiền.
+                </Alert>
+              )}
+
+              <label className={styles.proofDropzone}>
+                <input
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={handlePickProofImage}
+                />
+                {proofImageDataUrl ? (
+                  <>
+                    <img src={proofImageDataUrl} alt="Xem trước ảnh chuyển khoản" className={styles.proofPreviewImg} />
+                    <span style={{ fontSize: '0.82rem', color: 'var(--mochi-pink)', fontWeight: 700 }}>
+                      Bấm để chọn lại ảnh chụp bill khác
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <ImagePlus size={32} color="var(--mochi-pink)" />
+                    <strong style={{ fontSize: '0.92rem' }}>Chọn hoặc chụp ảnh bill chuyển khoản</strong>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--mochi-text-muted)' }}>
+                      Hỗ trợ ảnh chụp màn hình ngân hàng / MoMo (tự động nén gọn nhẹ)
+                    </span>
+                  </>
+                )}
+              </label>
+
+              <TextField
+                label="Lời nhắn / Ghi chú (tùy chọn)"
+                placeholder="VD: Mình vừa chuyển VCB rồi nha!"
+                value={proofNote}
+                onChange={(e) => setProofNote(e.target.value)}
+                fullWidth
+                size="small"
+              />
+            </DialogContent>
+          )}
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button onClick={() => setProofTransfer(null)} color="inherit" disabled={proofSubmitting}>
+              Hủy
+            </Button>
+            <Button type="submit" variant="contained" color="success" disabled={proofSubmitting}>
+              {proofSubmitting
+                ? 'Đang gửi...'
+                : proofTransfer?.toLinkedUserId && proofTransfer.toLinkedUserId !== user?.id
+                ? 'Gửi ảnh xác nhận'
+                : 'Xác nhận đã trả'}
+            </Button>
+          </DialogActions>
+        </form>
+      </Dialog>
+
+      {/* Lightbox Image Preview Modal */}
+      <Dialog open={Boolean(previewProof)} onClose={() => setPreviewProof(null)} maxWidth="sm" fullWidth>
+        {previewProof && (
+          <>
+            <DialogTitle sx={{ fontWeight: 800, pb: 0.5 }}>
+              <div>{previewProof.title}</div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 500, color: 'var(--mochi-text-secondary)', marginTop: 2 }}>
+                {previewProof.subtitle}
+              </div>
+            </DialogTitle>
+            <DialogContent sx={{ display: 'flex', justifyContent: 'center', pt: '12px !important' }}>
+              <img
+                src={previewProof.imageUrl}
+                alt="Ảnh chụp bill chuyển khoản"
+                style={{ maxWidth: '100%', maxHeight: '68vh', borderRadius: 14, objectFit: 'contain' }}
+              />
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2.5, justifyContent: 'space-between' }}>
+              <Button onClick={() => setPreviewProof(null)} color="inherit">
+                Đóng
+              </Button>
+              {previewProof.settlement?.canReview && (
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <Button
+                    variant="outlined"
+                    color="error"
+                    disabled={reviewingId === previewProof.settlement.id}
+                    onClick={() => {
+                      const target = previewProof.settlement!;
+                      setPreviewProof(null);
+                      setRejectingSettlement(target);
+                      setRejectReason('');
+                    }}
+                  >
+                    Chưa nhận
+                  </Button>
+                  <Button
+                    variant="contained"
+                    color="success"
+                    disabled={reviewingId === previewProof.settlement.id}
+                    startIcon={<Check size={16} />}
+                    onClick={() => handleReviewSettlement(previewProof.settlement!.id, 'CONFIRM')}
+                  >
+                    Xác nhận đã nhận tiền
+                  </Button>
+                </div>
+              )}
+            </DialogActions>
+          </>
+        )}
+      </Dialog>
+
+      {/* Reject Settlement Reason Modal */}
+      <Dialog open={Boolean(rejectingSettlement)} onClose={() => setRejectingSettlement(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 800 }}>Từ chối xác nhận chuyển khoản?</DialogTitle>
+        <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, pt: '8px !important' }}>
+          <span style={{ fontSize: '0.88rem', color: 'var(--mochi-text-secondary)' }}>
+            Mochi sẽ gửi thông báo cho <strong>{rejectingSettlement?.fromMember.name}</strong> để bạn ấy kiểm tra lại giao dịch hoặc gửi lại ảnh bill đúng hơn.
+          </span>
+          <TextField
+            label="Lý do (tùy chọn)"
+            placeholder="VD: Chưa thấy tiền vào tài khoản / ảnh bị mờ..."
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            fullWidth
+            size="small"
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+          <Button onClick={() => setRejectingSettlement(null)} color="inherit">
+            Hủy
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            disabled={!rejectingSettlement || reviewingId === rejectingSettlement.id}
+            onClick={() =>
+              rejectingSettlement &&
+              handleReviewSettlement(rejectingSettlement.id, 'REJECT', rejectReason.trim() || undefined)
+            }
+          >
+            Xác nhận từ chối
+          </Button>
         </DialogActions>
       </Dialog>
 

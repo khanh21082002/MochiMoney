@@ -626,13 +626,20 @@ router.post(
       const { groupId, text } = req.body;
 
       const group = await prisma.splitGroup.findFirst({
-        where: { id: groupId, userId },
+        where: {
+          id: groupId,
+          OR: [{ userId }, { members: { some: { linkedUserId: userId } } }],
+        },
         include: { members: { orderBy: [{ isOwner: 'desc' }, { createdAt: 'asc' }] } },
       });
       if (!group) throw new AppError('Không tìm thấy nhóm chia bill', 404);
 
       const entitlements = await consumeAiQuota(userId, 'QUICK_PARSE');
-      const members = group.members.map((m) => ({ id: m.id, name: m.name, isOwner: m.isOwner }));
+      const members = group.members.map((m) => ({
+        id: m.id,
+        name: m.name,
+        isOwner: m.linkedUserId === userId || (group.userId === userId && m.isOwner),
+      }));
       const ownerMember = members.find((m) => m.isOwner) || members[0];
       const norm = normalizeVN(text);
 

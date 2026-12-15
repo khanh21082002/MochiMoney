@@ -402,7 +402,14 @@ export const AppLayout: React.FC = () => {
               <div
                 key={n.id}
                 className={`${styles.notifItem} ${!n.isRead ? styles.unread : ''}`}
-                onClick={() => !n.isRead && handleMarkRead(n.id)}
+                onClick={() => {
+                  if (!n.isRead) handleMarkRead(n.id);
+                  const meta = (n as unknown as { metadata?: { groupId?: string } }).metadata;
+                  if (meta?.groupId) {
+                    setNotifAnchor(null);
+                    navigate('/group-split');
+                  }
+                }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                   <div style={{ fontWeight: 800, fontSize: '0.88rem', flex: 1 }}>{n.title}</div>

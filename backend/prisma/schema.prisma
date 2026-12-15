@@ -83,6 +83,12 @@ enum SplitMethod {
   PERCENT
 }
 
+enum SettlementStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+}
+
 enum UserRole {
   USER
   ADMIN
@@ -134,6 +140,7 @@ model User {
   paymentOrders         PaymentOrder[]
   aiUsageLogs           AiUsageLog[]
   splitGroups           SplitGroup[]
+  splitMemberships      SplitMember[]          @relation("SplitMemberLinkedUser")
   bankSyncConnections   BankSyncConnection[]
   bankSyncLogs          BankSyncLog[]
   gamification          UserGamification?
@@ -453,6 +460,7 @@ model SplitGroup {
 model SplitMember {
   id            String   @id @default(uuid())
   groupId       String   @map("group_id")
+  linkedUserId  String?  @map("linked_user_id")
   name          String
   isOwner       Boolean  @default(false) @map("is_owner")
   bankId        String?  @map("bank_id")
@@ -462,12 +470,14 @@ model SplitMember {
   updatedAt     DateTime @updatedAt @map("updated_at")
 
   group           SplitGroup        @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  linkedUser      User?             @relation("SplitMemberLinkedUser", fields: [linkedUserId], references: [id], onDelete: SetNull)
   paidExpenses    SplitExpense[]    @relation("ExpensePayer")
   shares          SplitShare[]
   sentSettlements SplitSettlement[] @relation("SettlementFrom")
   recvSettlements SplitSettlement[] @relation("SettlementTo")
 
   @@index([groupId])
+  @@index([linkedUserId])
   @@map("split_members")
 }
 
@@ -508,20 +518,25 @@ model SplitShare {
 }
 
 model SplitSettlement {
-  id           String   @id @default(uuid())
-  groupId      String   @map("group_id")
-  fromMemberId String   @map("from_member_id")
-  toMemberId   String   @map("to_member_id")
-  amount       Decimal  @db.Decimal(15, 2)
-  settledAt    DateTime @default(now()) @map("settled_at")
-  note         String?
-  createdAt    DateTime @default(now()) @map("created_at")
+  id                String           @id @default(uuid())
+  groupId           String           @map("group_id")
+  fromMemberId      String           @map("from_member_id")
+  toMemberId        String           @map("to_member_id")
+  amount            Decimal          @db.Decimal(15, 2)
+  status            SettlementStatus @default(CONFIRMED)
+  proofImageUrl     String?          @map("proof_image_url") @db.Text
+  submittedByUserId String?          @map("submitted_by_user_id")
+  confirmedAt       DateTime?        @map("confirmed_at")
+  settledAt         DateTime         @default(now()) @map("settled_at")
+  note              String?
+  createdAt         DateTime         @default(now()) @map("created_at")
 
   group      SplitGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
   fromMember SplitMember @relation("SettlementFrom", fields: [fromMemberId], references: [id], onDelete: Cascade)
   toMember   SplitMember @relation("SettlementTo", fields: [toMemberId], references: [id], onDelete: Cascade)
 
   @@index([groupId, settledAt])
+  @@index([groupId, status])
   @@map("split_settlements")
 }
 

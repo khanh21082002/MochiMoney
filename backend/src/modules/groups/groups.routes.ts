@@ -1,5 +1,6 @@
 import { Router, Response, NextFunction } from 'express';
 import { z } from 'zod';
+import { SettlementStatus } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { authenticate, AuthRequest } from '../../middleware/auth';
 import { validateBody } from '../../middleware/validate';
@@ -22,6 +23,8 @@ const createGroupSchema = z.object({
       z.object({
         name: z.string().trim().min(1).max(60),
         isOwner: z.boolean().optional(),
+        linkedUserId: z.string().uuid().nullable().optional(),
+        linkedUserEmail: z.string().trim().email().nullable().optional(),
         bankId: z.string().trim().max(20).nullable().optional(),
         bankAccountNo: z.string().trim().max(40).nullable().optional(),
       })
@@ -38,7 +41,9 @@ const updateGroupSchema = z.object({
 });
 
 const memberSchema = z.object({
-  name: z.string().trim().min(1, 'Tên thành viên không được để trống').max(60),
+  name: z.string().trim().max(60).optional(),
+  linkedUserId: z.string().uuid().nullable().optional(),
+  linkedUserEmail: z.string().trim().email('Email không hợp lệ').nullable().optional(),
   bankId: z.string().trim().max(20).nullable().optional(),
   bankAccountNo: z.string().trim().max(40).nullable().optional(),
   avatarColor: z.string().trim().optional(),
@@ -51,7 +56,6 @@ const expenseSchema = z.object({
   splitMethod: z.enum(['EQUAL', 'EXACT', 'PERCENT']).default('EQUAL'),
   expenseDate: z.string().optional(),
   note: z.string().max(400).nullable().optional(),
-  // For EQUAL: memberIds array; for EXACT/PERCENT: shares array
   participantIds: z.array(z.string().uuid()).optional(),
   shares: z
     .array(
@@ -62,7 +66,6 @@ const expenseSchema = z.object({
       })
     )
     .optional(),
-  // Optional sync of owner's share into personal Transactions & Wallet
   syncToPersonal: z.boolean().optional().default(false),
   walletId: z.string().uuid().nullable().optional(),
   categoryId: z.string().uuid().nullable().optional(),
@@ -73,12 +76,39 @@ const settlementSchema = z.object({
   toMemberId: z.string().uuid('Người nhận không hợp lệ'),
   amount: z.coerce.number().positive('Số tiền thanh toán phải lớn hơn 0'),
   note: z.string().max(300).nullable().optional(),
+  proofImageUrl: z
+    .string()
+    .max(2_800_000, 'Ảnh bill quá lớn, vui lòng chọn ảnh nhẹ hơn (dưới 2MB)')
+    .refine(
+      (val) =>
+        val.startsWith('data:image/') ||
+        val.startsWith('/uploads/') ||
+        val.startsWith('https://') ||
+        val.startsWith('http://'),
+      'Định dạng ảnh chụp bill không hợp lệ'
+    )
+    .nullable()
+    .optional(),
 });
+
+const reviewSettlementSchema = z.object({
+  action: z.enum(['CONFIRM', 'REJECT']),
+  reason: z.string().trim().max(240).optional(),
+});
+
+interface LinkedUserSummary {
+  id: string;
+  fullName: string;
+  email: string;
+  avatarUrl: string | null;
+}
 
 interface MemberBalance {
   id: string;
   name: string;
   isOwner: boolean;
+  linkedUserId: string | null;
+  linkedUser: LinkedUserSummary | null;
   bankId: string | null;
   bankAccountNo: string | null;
   avatarColor: string;
@@ -92,12 +122,16 @@ interface MemberBalance {
 interface SuggestedTransfer {
   fromMemberId: string;
   fromName: string;
+  fromLinkedUserId: string | null;
   toMemberId: string;
   toName: string;
+  toLinkedUserId: string | null;
   toBankId: string | null;
   toBankAccountNo: string | null;
   amount: number;
   qrUrl: string | null;
+  hasPendingProof: boolean;
+  pendingSettlementId: string | null;
 }
 
 function buildMemberVietQrUrl(
@@ -121,6 +155,8 @@ function computeGroupBalances(
     id: string;
     name: string;
     isOwner: boolean;
+    linkedUserId: string | null;
+    linkedUser?: LinkedUserSummary | null;
     bankId: string | null;
     bankAccountNo: string | null;
     avatarColor: string;
@@ -131,15 +167,30 @@ function computeGroupBalances(
     shares: Array<{ memberId: string; shareAmount: unknown }>;
   }>,
   settlements: Array<{
+    id: string;
     fromMemberId: string;
     toMemberId: string;
     amount: unknown;
+    status: SettlementStatus;
   }>
-): { memberBalances: MemberBalance[]; suggestedTransfers: SuggestedTransfer[]; totalSpent: number; isSettled: boolean } {
+): {
+  memberBalances: MemberBalance[];
+  suggestedTransfers: SuggestedTransfer[];
+  totalSpent: number;
+  isSettled: boolean;
+  pendingProofCount: number;
+} {
   const map = new Map<string, MemberBalance>();
   for (const m of members) {
     map.set(m.id, {
-      ...m,
+      id: m.id,
+      name: m.name,
+      isOwner: m.isOwner,
+      linkedUserId: m.linkedUserId,
+      linkedUser: m.linkedUser || null,
+      bankId: m.bankId,
+      bankAccountNo: m.bankAccountNo,
+      avatarColor: m.avatarColor,
       totalPaid: 0,
       totalShare: 0,
       settlementsSent: 0,
@@ -161,7 +212,16 @@ function computeGroupBalances(
     }
   }
 
+  let pendingProofCount = 0;
+  const pendingPairMap = new Map<string, string>();
   for (const st of settlements) {
+    if (st.status === 'PENDING') {
+      pendingProofCount++;
+      pendingPairMap.set(`${st.fromMemberId}:${st.toMemberId}`, st.id);
+      continue;
+    }
+    if (st.status !== 'CONFIRMED') continue;
+
     const amt = decimalToNumber(st.amount as never);
     const sender = map.get(st.fromMemberId);
     const receiver = map.get(st.toMemberId);
@@ -175,7 +235,6 @@ function computeGroupBalances(
     memberBalances.push(b);
   }
 
-  // Greedy debt minimization: match largest debtor with largest creditor
   const debtors = memberBalances
     .filter((b) => b.netBalance < -100)
     .map((b) => ({ ...b, rem: -b.netBalance }))
@@ -196,11 +255,14 @@ function computeGroupBalances(
     const transferAmt = Math.min(d.rem, c.rem);
 
     if (transferAmt >= 100) {
+      const pendingId = pendingPairMap.get(`${d.id}:${c.id}`) || null;
       suggestedTransfers.push({
         fromMemberId: d.id,
         fromName: d.name,
+        fromLinkedUserId: d.linkedUserId,
         toMemberId: c.id,
         toName: c.name,
+        toLinkedUserId: c.linkedUserId,
         toBankId: c.bankId,
         toBankAccountNo: c.bankAccountNo,
         amount: Math.round(transferAmt),
@@ -211,6 +273,8 @@ function computeGroupBalances(
           `Chia bill ${groupName}`,
           c.name
         ),
+        hasPendingProof: Boolean(pendingId),
+        pendingSettlementId: pendingId,
       });
     }
 
@@ -225,16 +289,90 @@ function computeGroupBalances(
     suggestedTransfers,
     totalSpent: Math.round(totalSpent),
     isSettled: expenses.length > 0 && suggestedTransfers.length === 0,
+    pendingProofCount,
   };
 }
 
+function groupAccessWhere(groupId: string, userId: string) {
+  return {
+    id: groupId,
+    OR: [{ userId }, { members: { some: { linkedUserId: userId } } }],
+  };
+}
+
+async function resolveAppUser(linkedUserId?: string | null, linkedUserEmail?: string | null) {
+  if (linkedUserId) {
+    const found = await prisma.user.findFirst({
+      where: { id: linkedUserId, isActive: true },
+      select: { id: true, fullName: true, email: true, avatarUrl: true },
+    });
+    if (!found) throw new AppError('Không tìm thấy tài khoản Mochi Money này', 404);
+    return found;
+  }
+  if (linkedUserEmail) {
+    const found = await prisma.user.findFirst({
+      where: { email: linkedUserEmail.trim().toLowerCase(), isActive: true },
+      select: { id: true, fullName: true, email: true, avatarUrl: true },
+    });
+    if (!found) {
+      throw new AppError(
+        `Không tìm thấy tài khoản Mochi Money với email "${linkedUserEmail}". Hãy nhắc bạn ấy đăng ký app trước hoặc thêm thành viên thường nhé!`,
+        404
+      );
+    }
+    return found;
+  }
+  return null;
+}
+
+// Search registered Mochi Money users to invite into a group
+router.get('/users/search', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 2) {
+      return res.json({ success: true, data: [] });
+    }
+
+    const users = await prisma.user.findMany({
+      where: {
+        isActive: true,
+        id: { not: req.user!.id },
+        OR: [
+          { email: { contains: q, mode: 'insensitive' } },
+          { fullName: { contains: q, mode: 'insensitive' } },
+        ],
+      },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        avatarUrl: true,
+      },
+      take: 8,
+      orderBy: { fullName: 'asc' },
+    });
+
+    res.json({ success: true, data: users });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// List all groups the user owns OR was invited into as a linked member
 router.get('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
     const groups = await prisma.splitGroup.findMany({
-      where: { userId },
+      where: {
+        OR: [{ userId }, { members: { some: { linkedUserId: userId } } }],
+      },
       include: {
-        members: { orderBy: [{ isOwner: 'desc' }, { createdAt: 'asc' }] },
+        members: {
+          include: {
+            linkedUser: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
+          },
+          orderBy: [{ isOwner: 'desc' }, { createdAt: 'asc' }],
+        },
         expenses: { include: { shares: true } },
         settlements: true,
       },
@@ -246,10 +384,13 @@ router.get('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
 
     const summaries = groups.map((g) => {
       const calc = computeGroupBalances(g.name, g.members, g.expenses, g.settlements);
-      const owner = calc.memberBalances.find((m) => m.isOwner);
-      const ownerBalance = owner?.netBalance ?? 0;
-      if (ownerBalance > 0) totalYouAreOwed += ownerBalance;
-      if (ownerBalance < 0) totalYouOwe += Math.abs(ownerBalance);
+      const myMember =
+        calc.memberBalances.find((m) => m.linkedUserId === userId) ||
+        (g.userId === userId ? calc.memberBalances.find((m) => m.isOwner) : undefined);
+      const myBalance = myMember?.netBalance ?? 0;
+
+      if (myBalance > 0) totalYouAreOwed += myBalance;
+      if (myBalance < 0) totalYouOwe += Math.abs(myBalance);
 
       return {
         id: g.id,
@@ -258,11 +399,15 @@ router.get('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
         icon: g.icon,
         color: g.color,
         currency: g.currency,
+        isGroupOwner: g.userId === userId,
         memberCount: g.members.length,
+        linkedMemberCount: g.members.filter((m) => Boolean(m.linkedUserId)).length,
         expenseCount: g.expenses.length,
         totalSpent: calc.totalSpent,
-        ownerBalance,
+        ownerBalance: myBalance,
+        myBalance,
         pendingTransferCount: calc.suggestedTransfers.length,
+        pendingProofCount: calc.pendingProofCount,
         isSettled: calc.isSettled,
         createdAt: g.createdAt,
         updatedAt: g.updatedAt,
@@ -291,29 +436,51 @@ router.post('/', validateBody(createGroupSchema), async (req: AuthRequest, res: 
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { fullName: true } });
     const { name, description, icon, color, members } = req.body;
 
+    const invitedUserIds = new Set<string>();
+    const resolvedMembers: Array<{
+      name: string;
+      isOwner: boolean;
+      linkedUserId: string | null;
+      bankId: string | null;
+      bankAccountNo: string | null;
+      avatarColor: string;
+    }> = [];
+
     const hasOwner = members.some((m: { isOwner?: boolean }) => m.isOwner);
-    const memberRows = [
-      ...(hasOwner
-        ? []
-        : [
-            {
-              name: `${user?.fullName || 'Tôi'} (Bạn)`,
-              isOwner: true,
-              bankId: null,
-              bankAccountNo: null,
-              avatarColor: PASTEL_COLORS[0],
-            },
-          ]),
-      ...members.map(
-        (m: { name: string; isOwner?: boolean; bankId?: string | null; bankAccountNo?: string | null }, idx: number) => ({
-          name: m.name,
-          isOwner: Boolean(m.isOwner),
-          bankId: m.bankId || null,
-          bankAccountNo: m.bankAccountNo || null,
-          avatarColor: PASTEL_COLORS[(idx + 1) % PASTEL_COLORS.length],
-        })
-      ),
-    ];
+    if (!hasOwner) {
+      resolvedMembers.push({
+        name: `${user?.fullName || 'Tôi'} (Bạn)`,
+        isOwner: true,
+        linkedUserId: userId,
+        bankId: null,
+        bankAccountNo: null,
+        avatarColor: PASTEL_COLORS[0],
+      });
+    }
+
+    for (let idx = 0; idx < members.length; idx++) {
+      const m = members[idx];
+      let linkedId: string | null = null;
+      let displayName = m.name;
+
+      if (m.linkedUserId || m.linkedUserEmail) {
+        const appUser = await resolveAppUser(m.linkedUserId, m.linkedUserEmail);
+        if (appUser && appUser.id !== userId && !invitedUserIds.has(appUser.id)) {
+          linkedId = appUser.id;
+          displayName = m.name || appUser.fullName;
+          invitedUserIds.add(appUser.id);
+        }
+      }
+
+      resolvedMembers.push({
+        name: displayName,
+        isOwner: Boolean(m.isOwner),
+        linkedUserId: m.isOwner ? userId : linkedId,
+        bankId: m.bankId || null,
+        bankAccountNo: m.bankAccountNo || null,
+        avatarColor: PASTEL_COLORS[(idx + 1) % PASTEL_COLORS.length],
+      });
+    }
 
     const created = await prisma.splitGroup.create({
       data: {
@@ -322,10 +489,28 @@ router.post('/', validateBody(createGroupSchema), async (req: AuthRequest, res: 
         description: description || null,
         icon,
         color,
-        members: { create: memberRows },
+        members: { create: resolvedMembers },
       },
-      include: { members: true },
+      include: {
+        members: {
+          include: {
+            linkedUser: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
+          },
+        },
+      },
     });
+
+    if (invitedUserIds.size > 0) {
+      await prisma.notification.createMany({
+        data: Array.from(invitedUserIds).map((targetId) => ({
+          userId: targetId,
+          type: 'SYSTEM',
+          title: `👥 Bạn được thêm vào nhóm "${created.name}"`,
+          message: `${user?.fullName || 'Một người bạn'} vừa thêm bạn vào nhóm chia bill "${created.name}". Vào mục Chia bill nhóm để xem chi tiết nhé!`,
+          metadata: { kind: 'GROUP_INVITE', groupId: created.id },
+        })),
+      });
+    }
 
     res.status(201).json({ success: true, data: created });
   } catch (err) {
@@ -335,10 +520,16 @@ router.post('/', validateBody(createGroupSchema), async (req: AuthRequest, res: 
 
 router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
+    const userId = req.user!.id;
     const group = await prisma.splitGroup.findFirst({
-      where: { id: req.params.id, userId: req.user!.id },
+      where: groupAccessWhere(req.params.id, userId),
       include: {
-        members: { orderBy: [{ isOwner: 'desc' }, { createdAt: 'asc' }] },
+        members: {
+          include: {
+            linkedUser: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
+          },
+          orderBy: [{ isOwner: 'desc' }, { createdAt: 'asc' }],
+        },
         expenses: {
           include: {
             paidBy: true,
@@ -347,7 +538,18 @@ router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) =
           orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }],
         },
         settlements: {
-          include: { fromMember: true, toMember: true },
+          include: {
+            fromMember: {
+              include: {
+                linkedUser: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
+              },
+            },
+            toMember: {
+              include: {
+                linkedUser: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
+              },
+            },
+          },
           orderBy: { settledAt: 'desc' },
         },
       },
@@ -355,6 +557,9 @@ router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) =
     if (!group) throw new AppError('Không tìm thấy nhóm chia bill', 404);
 
     const calc = computeGroupBalances(group.name, group.members, group.expenses, group.settlements);
+    const myMember =
+      group.members.find((m) => m.linkedUserId === userId) ||
+      (group.userId === userId ? group.members.find((m) => m.isOwner) : undefined);
 
     res.json({
       success: true,
@@ -365,8 +570,11 @@ router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) =
         icon: group.icon,
         color: group.color,
         currency: group.currency,
+        isGroupOwner: group.userId === userId,
+        currentUserMemberId: myMember?.id || null,
         totalSpent: calc.totalSpent,
         isSettled: calc.isSettled,
+        pendingProofCount: calc.pendingProofCount,
         members: calc.memberBalances,
         suggestedTransfers: calc.suggestedTransfers,
         expenses: group.expenses.map((e) => ({
@@ -379,8 +587,27 @@ router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) =
           })),
         })),
         settlements: group.settlements.map((st) => ({
-          ...st,
+          id: st.id,
           amount: decimalToNumber(st.amount),
+          status: st.status,
+          proofImageUrl: st.proofImageUrl,
+          submittedByUserId: st.submittedByUserId,
+          confirmedAt: st.confirmedAt,
+          settledAt: st.settledAt,
+          note: st.note,
+          fromMember: {
+            id: st.fromMember.id,
+            name: st.fromMember.name,
+            linkedUserId: st.fromMember.linkedUserId,
+          },
+          toMember: {
+            id: st.toMember.id,
+            name: st.toMember.name,
+            linkedUserId: st.toMember.linkedUserId,
+          },
+          canReview:
+            st.status === 'PENDING' &&
+            (st.toMember.linkedUserId === userId || group.userId === userId),
         })),
       },
     });
@@ -394,7 +621,7 @@ router.put('/:id', validateBody(updateGroupSchema), async (req: AuthRequest, res
     const existing = await prisma.splitGroup.findFirst({
       where: { id: req.params.id, userId: req.user!.id },
     });
-    if (!existing) throw new AppError('Không tìm thấy nhóm chia bill', 404);
+    if (!existing) throw new AppError('Chỉ trưởng nhóm mới có quyền chỉnh sửa nhóm này', 404);
 
     const updated = await prisma.splitGroup.update({
       where: { id: existing.id },
@@ -416,7 +643,7 @@ router.delete('/:id', async (req: AuthRequest, res: Response, next: NextFunction
     const existing = await prisma.splitGroup.findFirst({
       where: { id: req.params.id, userId: req.user!.id },
     });
-    if (!existing) throw new AppError('Không tìm thấy nhóm chia bill', 404);
+    if (!existing) throw new AppError('Chỉ trưởng nhóm mới có quyền xóa nhóm chia bill', 404);
 
     await prisma.splitGroup.delete({ where: { id: existing.id } });
     res.json({ success: true, message: 'Đã xóa nhóm chia bill' });
@@ -427,22 +654,52 @@ router.delete('/:id', async (req: AuthRequest, res: Response, next: NextFunction
 
 router.post('/:id/members', validateBody(memberSchema), async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
+    const userId = req.user!.id;
     const group = await prisma.splitGroup.findFirst({
-      where: { id: req.params.id, userId: req.user!.id },
-      include: { _count: { select: { members: true } } },
+      where: groupAccessWhere(req.params.id, userId),
+      include: { members: true },
     });
     if (!group) throw new AppError('Không tìm thấy nhóm chia bill', 404);
+
+    const appUser = await resolveAppUser(req.body.linkedUserId, req.body.linkedUserEmail);
+    if (appUser) {
+      if (group.members.some((m) => m.linkedUserId === appUser.id)) {
+        throw new AppError(`${appUser.fullName} đã là thành viên trong nhóm này rồi`, 409);
+      }
+    }
+
+    const memberName = (req.body.name || '').trim() || appUser?.fullName || '';
+    if (!memberName) {
+      throw new AppError('Vui lòng nhập tên thành viên hoặc chọn người dùng Mochi Money', 400);
+    }
 
     const member = await prisma.splitMember.create({
       data: {
         groupId: group.id,
-        name: req.body.name,
+        linkedUserId: appUser?.id || null,
+        name: memberName,
         bankId: req.body.bankId || null,
         bankAccountNo: req.body.bankAccountNo || null,
         avatarColor:
-          req.body.avatarColor || PASTEL_COLORS[group._count.members % PASTEL_COLORS.length],
+          req.body.avatarColor || PASTEL_COLORS[group.members.length % PASTEL_COLORS.length],
+      },
+      include: {
+        linkedUser: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
       },
     });
+
+    if (appUser && appUser.id !== userId) {
+      const inviter = await prisma.user.findUnique({ where: { id: userId }, select: { fullName: true } });
+      await prisma.notification.create({
+        data: {
+          userId: appUser.id,
+          type: 'SYSTEM',
+          title: `👥 Bạn được thêm vào nhóm "${group.name}"`,
+          message: `${inviter?.fullName || 'Một người bạn'} đã thêm bạn vào nhóm chia bill "${group.name}". Bạn có thể xem chi tiết hóa đơn và gửi ảnh chuyển khoản ngay trong app!`,
+          metadata: { kind: 'GROUP_INVITE', groupId: group.id },
+        },
+      });
+    }
 
     res.status(201).json({ success: true, data: member });
   } catch (err) {
@@ -455,27 +712,74 @@ router.put(
   validateBody(memberSchema.partial()),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
+      const userId = req.user!.id;
       const group = await prisma.splitGroup.findFirst({
-        where: { id: req.params.id, userId: req.user!.id },
+        where: groupAccessWhere(req.params.id, userId),
+        include: { members: true },
       });
       if (!group) throw new AppError('Không tìm thấy nhóm', 404);
 
-      const member = await prisma.splitMember.findFirst({
-        where: { id: req.params.memberId, groupId: group.id },
-      });
+      const member = group.members.find((m) => m.id === req.params.memberId);
       if (!member) throw new AppError('Không tìm thấy thành viên', 404);
+
+      const isOwner = group.userId === userId;
+      const isSelfMember = member.linkedUserId === userId;
+      if (!isOwner && !isSelfMember) {
+        throw new AppError('Bạn chỉ có thể chỉnh sửa thông tin của chính mình hoặc khi là trưởng nhóm', 403);
+      }
+
+      let linkedUserIdUpdate: string | null | undefined = undefined;
+      let newlyLinkedUser: LinkedUserSummary | null = null;
+
+      if (isOwner && (req.body.linkedUserId !== undefined || req.body.linkedUserEmail !== undefined)) {
+        if (req.body.linkedUserId === null && !req.body.linkedUserEmail) {
+          linkedUserIdUpdate = null;
+        } else {
+          const appUser = await resolveAppUser(req.body.linkedUserId, req.body.linkedUserEmail);
+          if (appUser) {
+            const duplicate = group.members.find(
+              (m) => m.id !== member.id && m.linkedUserId === appUser.id
+            );
+            if (duplicate) {
+              throw new AppError(`${appUser.fullName} đã được liên kết với thành viên khác trong nhóm`, 409);
+            }
+            linkedUserIdUpdate = appUser.id;
+            if (appUser.id !== member.linkedUserId) {
+              newlyLinkedUser = appUser;
+            }
+          }
+        }
+      }
 
       const updated = await prisma.splitMember.update({
         where: { id: member.id },
         data: {
-          ...(req.body.name !== undefined ? { name: req.body.name } : {}),
+          ...(req.body.name !== undefined && req.body.name.trim() ? { name: req.body.name.trim() } : {}),
+          ...(linkedUserIdUpdate !== undefined ? { linkedUserId: linkedUserIdUpdate } : {}),
           ...(req.body.bankId !== undefined ? { bankId: req.body.bankId || null } : {}),
           ...(req.body.bankAccountNo !== undefined
             ? { bankAccountNo: req.body.bankAccountNo || null }
             : {}),
           ...(req.body.avatarColor !== undefined ? { avatarColor: req.body.avatarColor } : {}),
         },
+        include: {
+          linkedUser: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
+        },
       });
+
+      if (newlyLinkedUser && newlyLinkedUser.id !== userId) {
+        const inviter = await prisma.user.findUnique({ where: { id: userId }, select: { fullName: true } });
+        await prisma.notification.create({
+          data: {
+            userId: newlyLinkedUser.id,
+            type: 'SYSTEM',
+            title: `👥 Bạn được liên kết vào nhóm "${group.name}"`,
+            message: `${inviter?.fullName || 'Trưởng nhóm'} đã liên kết tài khoản của bạn vào nhóm chia bill "${group.name}".`,
+            metadata: { kind: 'GROUP_INVITE', groupId: group.id },
+          },
+        });
+      }
+
       res.json({ success: true, data: updated });
     } catch (err) {
       next(err);
@@ -488,7 +792,7 @@ router.delete('/:id/members/:memberId', async (req: AuthRequest, res: Response, 
     const group = await prisma.splitGroup.findFirst({
       where: { id: req.params.id, userId: req.user!.id },
     });
-    if (!group) throw new AppError('Không tìm thấy nhóm', 404);
+    if (!group) throw new AppError('Chỉ trưởng nhóm mới có quyền xóa thành viên', 404);
 
     const member = await prisma.splitMember.findFirst({
       where: { id: req.params.memberId, groupId: group.id },
@@ -526,7 +830,7 @@ router.post(
     try {
       const userId = req.user!.id;
       const group = await prisma.splitGroup.findFirst({
-        where: { id: req.params.id, userId },
+        where: groupAccessWhere(req.params.id, userId),
         include: { members: true },
       });
       if (!group) throw new AppError('Không tìm thấy nhóm chia bill', 404);
@@ -625,9 +929,11 @@ router.post(
       }
 
       const txDate = expenseDate ? new Date(expenseDate) : new Date();
-      const ownerMember = group.members.find((m) => m.isOwner);
-      const ownerShare = ownerMember
-        ? computedShares.find((s) => s.memberId === ownerMember.id)?.shareAmount || 0
+      const myMember =
+        group.members.find((m) => m.linkedUserId === userId) ||
+        (group.userId === userId ? group.members.find((m) => m.isOwner) : undefined);
+      const myShare = myMember
+        ? computedShares.find((s) => s.memberId === myMember.id)?.shareAmount || 0
         : 0;
 
       const created = await prisma.$transaction(async (tx) => {
@@ -653,11 +959,10 @@ router.post(
 
         await tx.splitGroup.update({ where: { id: group.id }, data: { updatedAt: new Date() } });
 
-        // Optional: Sync owner's share into personal expenses
-        if (syncToPersonal && walletId && ownerShare > 0) {
+        if (syncToPersonal && walletId && myShare > 0) {
           const wallet = await tx.wallet.findFirst({ where: { id: walletId, userId } });
           if (wallet) {
-            const decShare = toDecimal(ownerShare);
+            const decShare = toDecimal(myShare);
             await tx.transaction.create({
               data: {
                 userId,
@@ -666,7 +971,8 @@ router.post(
                 title: `[Chia bill: ${group.name}] ${title}`,
                 amount: decShare,
                 type: 'EXPENSE',
-                paymentMethod: wallet.type === 'BANK' ? 'BANK_TRANSFER' : wallet.type === 'E_WALLET' ? 'E_WALLET' : 'CASH',
+                paymentMethod:
+                  wallet.type === 'BANK' ? 'BANK_TRANSFER' : wallet.type === 'E_WALLET' ? 'E_WALLET' : 'CASH',
                 transactionDate: txDate,
                 note: `Phần chia của bạn trong hóa đơn nhóm (${roundedTotal.toLocaleString('vi-VN')}đ)`,
               },
@@ -681,8 +987,23 @@ router.post(
         return exp;
       });
 
-      if (syncToPersonal && walletId && ownerShare > 0) {
+      if (syncToPersonal && walletId && myShare > 0) {
         await evaluateBudgetAlerts(userId, txDate);
+      }
+
+      // Notify other linked members involved in this expense
+      const notificationsToCreate = created.shares
+        .filter((s) => s.member.linkedUserId && s.member.linkedUserId !== userId)
+        .map((s) => ({
+          userId: s.member.linkedUserId!,
+          type: 'SYSTEM' as const,
+          title: `🧾 Hóa đơn mới trong nhóm "${group.name}"`,
+          message: `${created.paidBy.name} vừa thêm "${title}" (${roundedTotal.toLocaleString('vi-VN')}đ). Phần chia của bạn là ${decimalToNumber(s.shareAmount).toLocaleString('vi-VN')}đ.`,
+          metadata: { kind: 'GROUP_EXPENSE_ADDED', groupId: group.id, expenseId: created.id },
+        }));
+
+      if (notificationsToCreate.length > 0) {
+        await prisma.notification.createMany({ data: notificationsToCreate });
       }
 
       res.status(201).json({
@@ -704,15 +1025,21 @@ router.post(
 
 router.delete('/:id/expenses/:expenseId', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
+    const userId = req.user!.id;
     const group = await prisma.splitGroup.findFirst({
-      where: { id: req.params.id, userId: req.user!.id },
+      where: groupAccessWhere(req.params.id, userId),
     });
     if (!group) throw new AppError('Không tìm thấy nhóm', 404);
 
     const exp = await prisma.splitExpense.findFirst({
       where: { id: req.params.expenseId, groupId: group.id },
+      include: { paidBy: true },
     });
     if (!exp) throw new AppError('Không tìm thấy khoản chi nhóm', 404);
+
+    if (group.userId !== userId && exp.paidBy.linkedUserId !== userId) {
+      throw new AppError('Chỉ trưởng nhóm hoặc người tạo/ứng khoản chi mới được xóa', 403);
+    }
 
     await prisma.splitExpense.delete({ where: { id: exp.id } });
     res.json({ success: true, message: 'Đã xóa khoản chi nhóm' });
@@ -721,42 +1048,180 @@ router.delete('/:id/expenses/:expenseId', async (req: AuthRequest, res: Response
   }
 });
 
+// Record settlement OR submit transfer screenshot proof for receiver confirmation
 router.post(
   '/:id/settlements',
   validateBody(settlementSchema),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
+      const userId = req.user!.id;
       const group = await prisma.splitGroup.findFirst({
-        where: { id: req.params.id, userId: req.user!.id },
+        where: groupAccessWhere(req.params.id, userId),
         include: { members: true },
       });
       if (!group) throw new AppError('Không tìm thấy nhóm', 404);
 
-      const { fromMemberId, toMemberId, amount, note } = req.body;
+      const { fromMemberId, toMemberId, amount, note, proofImageUrl } = req.body;
       if (fromMemberId === toMemberId) {
         throw new AppError('Người trả và người nhận phải khác nhau', 400);
       }
-      const memberIds = new Set(group.members.map((m) => m.id));
-      if (!memberIds.has(fromMemberId) || !memberIds.has(toMemberId)) {
+
+      const fromMember = group.members.find((m) => m.id === fromMemberId);
+      const toMember = group.members.find((m) => m.id === toMemberId);
+      if (!fromMember || !toMember) {
         throw new AppError('Thành viên không thuộc nhóm này', 400);
       }
+
+      const roundedAmount = Math.round(amount);
+      // If receiver is ANOTHER linked Mochi Money app user, create as PENDING so receiver inspects proof & confirms
+      const needsReceiverConfirm = Boolean(
+        toMember.linkedUserId && toMember.linkedUserId !== userId
+      );
 
       const settled = await prisma.splitSettlement.create({
         data: {
           groupId: group.id,
           fromMemberId,
           toMemberId,
-          amount: toDecimal(Math.round(amount)),
-          note: note || 'Đã thanh toán chia bill',
+          amount: toDecimal(roundedAmount),
+          status: needsReceiverConfirm ? 'PENDING' : 'CONFIRMED',
+          proofImageUrl: proofImageUrl || null,
+          submittedByUserId: userId,
+          confirmedAt: needsReceiverConfirm ? null : new Date(),
+          note:
+            note ||
+            (proofImageUrl ? 'Đã chuyển khoản kèm ảnh chụp bill' : 'Đã thanh toán chia bill'),
         },
         include: { fromMember: true, toMember: true },
       });
 
       await prisma.splitGroup.update({ where: { id: group.id }, data: { updatedAt: new Date() } });
 
+      if (needsReceiverConfirm && toMember.linkedUserId) {
+        await prisma.notification.create({
+          data: {
+            userId: toMember.linkedUserId,
+            type: 'SYSTEM',
+            title: proofImageUrl
+              ? `📸 ${fromMember.name} đã gửi ảnh chuyển khoản`
+              : `💸 ${fromMember.name} báo đã chuyển khoản`,
+            message: `${fromMember.name} vừa gửi xác nhận đã chuyển ${roundedAmount.toLocaleString('vi-VN')}đ cho bạn trong nhóm "${group.name}"${
+              proofImageUrl ? ' kèm ảnh chụp bill' : ''
+            }. Mở Chia bill nhóm để kiểm tra và xác nhận nhé!`,
+            metadata: {
+              kind: 'GROUP_SETTLEMENT_PROOF',
+              groupId: group.id,
+              settlementId: settled.id,
+            },
+          },
+        });
+      } else if (fromMember.linkedUserId && fromMember.linkedUserId !== userId) {
+        await prisma.notification.create({
+          data: {
+            userId: fromMember.linkedUserId,
+            type: 'SYSTEM',
+            title: `✅ Đã xác nhận thanh toán trong "${group.name}"`,
+            message: `${toMember.name} đã xác nhận nhận ${roundedAmount.toLocaleString('vi-VN')}đ từ bạn trong nhóm "${group.name}".`,
+            metadata: {
+              kind: 'GROUP_SETTLEMENT_CONFIRMED',
+              groupId: group.id,
+              settlementId: settled.id,
+            },
+          },
+        });
+      }
+
       res.status(201).json({
         success: true,
-        data: { ...settled, amount: decimalToNumber(settled.amount) },
+        data: {
+          ...settled,
+          amount: decimalToNumber(settled.amount),
+          needsReceiverConfirm,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Receiver (or group owner) confirms or rejects a PENDING transfer proof
+router.patch(
+  '/:id/settlements/:settlementId/review',
+  validateBody(reviewSettlementSchema),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.user!.id;
+      const group = await prisma.splitGroup.findFirst({
+        where: groupAccessWhere(req.params.id, userId),
+      });
+      if (!group) throw new AppError('Không tìm thấy nhóm', 404);
+
+      const st = await prisma.splitSettlement.findFirst({
+        where: { id: req.params.settlementId, groupId: group.id },
+        include: { fromMember: true, toMember: true },
+      });
+      if (!st) throw new AppError('Không tìm thấy giao dịch thanh toán', 404);
+      if (st.status !== 'PENDING') {
+        throw new AppError('Giao dịch này đã được xử lý trước đó rồi', 400);
+      }
+
+      const canReview = st.toMember.linkedUserId === userId || group.userId === userId;
+      if (!canReview) {
+        throw new AppError('Chỉ người nhận tiền hoặc trưởng nhóm mới có thể xác nhận bill này', 403);
+      }
+
+      const { action, reason } = req.body;
+      const nextStatus: SettlementStatus = action === 'CONFIRM' ? 'CONFIRMED' : 'REJECTED';
+      const nextNote =
+        action === 'REJECT' && reason
+          ? `${st.note ? `${st.note} • ` : ''}Từ chối: ${reason}`
+          : st.note;
+
+      const updated = await prisma.splitSettlement.update({
+        where: { id: st.id },
+        data: {
+          status: nextStatus,
+          confirmedAt: action === 'CONFIRM' ? new Date() : null,
+          note: nextNote,
+        },
+        include: { fromMember: true, toMember: true },
+      });
+
+      await prisma.splitGroup.update({ where: { id: group.id }, data: { updatedAt: new Date() } });
+
+      const notifyTargetId = st.fromMember.linkedUserId || st.submittedByUserId;
+      if (notifyTargetId && notifyTargetId !== userId) {
+        const amtStr = decimalToNumber(st.amount).toLocaleString('vi-VN');
+        await prisma.notification.create({
+          data: {
+            userId: notifyTargetId,
+            type: 'SYSTEM',
+            title:
+              action === 'CONFIRM'
+                ? `✅ ${st.toMember.name} đã xác nhận nhận tiền`
+                : `⚠️ ${st.toMember.name} chưa xác nhận chuyển khoản`,
+            message:
+              action === 'CONFIRM'
+                ? `${st.toMember.name} đã xác nhận nhận đủ ${amtStr}đ trong nhóm "${group.name}". Số dư đã được cập nhật!`
+                : `${st.toMember.name} đã từ chối xác nhận khoản ${amtStr}đ trong nhóm "${group.name}"${
+                    reason ? ` (Lý do: ${reason})` : ''
+                  }. Hãy kiểm tra lại và gửi lại ảnh bill nhé!`,
+            metadata: {
+              kind: action === 'CONFIRM' ? 'GROUP_SETTLEMENT_CONFIRMED' : 'GROUP_SETTLEMENT_REJECTED',
+              groupId: group.id,
+              settlementId: st.id,
+            },
+          },
+        });
+      }
+
+      res.json({
+        success: true,
+        data: {
+          ...updated,
+          amount: decimalToNumber(updated.amount),
+        },
       });
     } catch (err) {
       next(err);
@@ -766,15 +1231,25 @@ router.post(
 
 router.delete('/:id/settlements/:settlementId', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
+    const userId = req.user!.id;
     const group = await prisma.splitGroup.findFirst({
-      where: { id: req.params.id, userId: req.user!.id },
+      where: groupAccessWhere(req.params.id, userId),
     });
     if (!group) throw new AppError('Không tìm thấy nhóm', 404);
 
     const st = await prisma.splitSettlement.findFirst({
       where: { id: req.params.settlementId, groupId: group.id },
+      include: { toMember: true },
     });
     if (!st) throw new AppError('Không tìm thấy lịch sử thanh toán', 404);
+
+    const canDelete =
+      group.userId === userId ||
+      st.toMember.linkedUserId === userId ||
+      (st.submittedByUserId === userId && st.status !== 'CONFIRMED');
+    if (!canDelete) {
+      throw new AppError('Bạn không có quyền hoàn tác lượt thanh toán đã xác nhận này', 403);
+    }
 
     await prisma.splitSettlement.delete({ where: { id: st.id } });
     res.json({ success: true, message: 'Đã hoàn tác lượt thanh toán' });

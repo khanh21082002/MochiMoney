@@ -19,4 +19,7 @@ export const env = {
   vietqrAccountNo: process.env.VIETQR_ACCOUNT_NO || '0987654321000',
   vietqrAccountName: process.env.VIETQR_ACCOUNT_NAME || 'MOCHI MONEY VN',
   billingWebhookSecret: process.env.BILLING_WEBHOOK_SECRET || 'mochi-webhook-dev-secret',
+  adminEmail: process.env.ADMIN_EMAIL || '',
+  adminPassword: process.env.ADMIN_PASSWORD || '',
+  adminFullName: process.env.ADMIN_FULL_NAME || 'Mochi Admin',
 };

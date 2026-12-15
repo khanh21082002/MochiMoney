@@ -1,8 +1,10 @@
 import { createApp } from './app';
 import { env } from './config/env';
 import { prisma } from './config/prisma';
+import { ensureAdminFromEnv } from './utils/bootstrapAdmin';
 
 async function bootstrap() {
+  await ensureAdminFromEnv();
   const app = createApp();
   const server = app.listen(env.port, () => {
     console.log(`🍡 Mochi Money API running at http://localhost:${env.port}`);

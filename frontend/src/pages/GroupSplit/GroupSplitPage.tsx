@@ -65,6 +65,7 @@ import {
   StatCard,
 } from '../../components/common';
 import { MochiMascot } from '../../components/mascot/MochiMascot';
+import { VipBadge } from '../../components/common/VipBadge';
 import { formatCurrency, formatDateVN, PASTEL_PALETTE, toDateInputValue } from '../../utils/format';
 import { CategoryIcon } from '../../utils/icons';
 import { compressImageToDataUrl } from '../../utils/imageCompress';
@@ -75,6 +76,7 @@ interface AppUserCandidate {
   fullName: string;
   email: string;
   avatarUrl?: string | null;
+  isVip?: boolean;
 }
 
 interface PendingGroupInvite {
@@ -1482,6 +1484,7 @@ export const GroupSplitPage: React.FC = () => {
                                   <div style={{ minWidth: 0 }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                       <strong>{m.name}</strong>
+                                      {m.linkedUser?.isVip && <VipBadge size="xs" label="PRO VIP" />}
                                       {m.linkedUser && (
                                         <Chip
                                           icon={<Smartphone size={11} />}

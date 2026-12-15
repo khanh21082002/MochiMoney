@@ -103,6 +103,9 @@ export async function getUserEntitlements(userId: string) {
   const isPro =
     effectivePlan !== 'FREE' &&
     (effectiveStatus === 'ACTIVE' || effectiveStatus === 'TRIALING');
+  const isVip = Boolean(
+    effectivePlan === 'PRO_YEARLY' && effectiveStatus === 'ACTIVE'
+  );
 
   const [aiUsedThisMonth, walletCount, goalCount] = await Promise.all([
     prisma.aiUsageLog.count({
@@ -120,6 +123,7 @@ export async function getUserEntitlements(userId: string) {
       plan: effectivePlan,
       status: effectiveStatus,
       isPro,
+      isVip,
       isTrial: effectiveStatus === 'TRIALING',
       trialUsed: sub.trialUsed,
       trialEndsAt: sub.trialEndsAt,

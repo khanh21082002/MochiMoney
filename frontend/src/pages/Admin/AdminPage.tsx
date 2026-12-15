@@ -22,7 +22,9 @@ import {
   Banknote,
   CheckCircle2,
   Crown,
+  Headphones,
   Lock,
+  MessageSquareReply,
   Percent,
   Receipt,
   Shield,
@@ -57,7 +59,28 @@ import {
   StatCard,
 } from '../../components/common';
 import { formatCurrency, formatDateVN, formatShortCurrency } from '../../utils/format';
+import { VipBadge } from '../../components/common/VipBadge';
 import styles from './AdminPage.module.scss';
+
+interface AdminSupportTicket {
+  id: string;
+  subject: string;
+  message: string;
+  category: 'BILLING' | 'BUG' | 'FEATURE' | 'ACCOUNT' | 'OTHER';
+  priority: 'NORMAL' | 'VIP';
+  status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED';
+  adminReply?: string | null;
+  repliedAt?: string | null;
+  createdAt: string;
+  user: {
+    id: string;
+    fullName: string;
+    email: string;
+    avatarUrl?: string | null;
+    plan: string;
+    isVip: boolean;
+  };
+}
 
 interface AdminOverview {
   selectedYear: number;
@@ -172,6 +195,19 @@ export const AdminPage: React.FC = () => {
   const [orderStatusFilter, setOrderStatusFilter] = useState('');
   const [orderPlanFilter, setOrderPlanFilter] = useState('');
 
+  // Priority Support Queue state
+  const [tickets, setTickets] = useState<AdminSupportTicket[]>([]);
+  const [ticketStats, setTicketStats] = useState({ total: 0, openVipCount: 0, openNormalCount: 0, resolvedCount: 0 });
+  const [ticketsLoading, setTicketsLoading] = useState(false);
+  const [ticketPriorityFilter, setTicketPriorityFilter] = useState('ALL');
+  const [ticketStatusFilter, setTicketStatusFilter] = useState('ALL');
+  const [replyTarget, setReplyTarget] = useState<AdminSupportTicket | null>(null);
+  const [replyForm, setReplyForm] = useState<{ status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED'; adminReply: string }>({
+    status: 'RESOLVED',
+    adminReply: '',
+  });
+  const [replySaving, setReplySaving] = useState(false);
+
   const loadOverview = useCallback(async () => {
     setOverviewLoading(true);
     setOverviewError('');
@@ -227,14 +263,34 @@ export const AdminPage: React.FC = () => {
     }
   }, [orderPage, orderStatusFilter, orderPlanFilter, showToast]);
 
+  const loadTickets = useCallback(async () => {
+    setTicketsLoading(true);
+    try {
+      const res = await api.get('/admin/support-tickets', {
+        params: {
+          priority: ticketPriorityFilter,
+          status: ticketStatusFilter,
+        },
+      });
+      setTickets(res.data.data.tickets || []);
+      setTicketStats(res.data.data.stats || { total: 0, openVipCount: 0, openNormalCount: 0, resolvedCount: 0 });
+    } catch (err) {
+      showToast(getApiErrorMessage(err), 'error');
+    } finally {
+      setTicketsLoading(false);
+    }
+  }, [ticketPriorityFilter, ticketStatusFilter, showToast]);
+
   useEffect(() => {
     loadOverview();
-  }, [loadOverview]);
+    loadTickets();
+  }, [loadOverview, loadTickets]);
 
   useEffect(() => {
     if (tab === 1) loadUsers();
     if (tab === 2) loadOrders();
-  }, [tab, loadUsers, loadOrders]);
+    if (tab === 3) loadTickets();
+  }, [tab, loadUsers, loadOrders, loadTickets]);
 
   const handleSaveUserPlan = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -299,9 +355,25 @@ export const AdminPage: React.FC = () => {
     }
   };
 
+  const handleReplyTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!replyTarget) return;
+    setReplySaving(true);
+    try {
+      const res = await api.patch(`/admin/support-tickets/${replyTarget.id}/reply`, replyForm);
+      showToast(res.data.message || 'Đã gửi phản hồi hỗ trợ!');
+      setReplyTarget(null);
+      loadTickets();
+    } catch (err) {
+      showToast(getApiErrorMessage(err), 'error');
+    } finally {
+      setReplySaving(false);
+    }
+  };
+
   const renderPlanChip = (plan: string, status: string) => {
     if (status === 'TRIALING') return <Chip size="small" label="Dùng thử 14 ngày" color="info" />;
-    if (plan === 'PRO_YEARLY' && status === 'ACTIVE') return <Chip size="small" label="Pro Năm" color="success" />;
+    if (plan === 'PRO_YEARLY' && status === 'ACTIVE') return <VipBadge size="xs" label="PRO VIP NĂM" />;
     if (plan === 'PRO_MONTHLY' && status === 'ACTIVE') return <Chip size="small" label="Pro Tháng" color="primary" />;
     return <Chip size="small" label="Miễn phí" />;
   };
@@ -327,6 +399,11 @@ export const AdminPage: React.FC = () => {
               icon={<Receipt size={15} />}
               iconPosition="start"
               label={`Đơn VietQR${overview?.kpis.pendingOrdersCount ? ` (${overview.kpis.pendingOrdersCount})` : ''}`}
+            />
+            <Tab
+              icon={<Headphones size={15} />}
+              iconPosition="start"
+              label={`Hỗ trợ VIP${ticketStats.openVipCount ? ` (${ticketStats.openVipCount} VIP)` : ''}`}
             />
           </Tabs>
         </div>
@@ -819,6 +896,223 @@ export const AdminPage: React.FC = () => {
           </div>
         </>
       )}
+
+      {/* TAB 3: PRIORITY SUPPORT & VIP CARE */}
+      {tab === 3 && (
+        <div className={styles.card}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <Chip
+                icon={<Crown size={14} />}
+                color="warning"
+                label={`VIP đang chờ: ${ticketStats.openVipCount}`}
+              />
+              <Chip
+                variant="outlined"
+                label={`Thường đang chờ: ${ticketStats.openNormalCount}`}
+              />
+              <Chip
+                color="success"
+                variant="outlined"
+                label={`Đã giải quyết: ${ticketStats.resolvedCount}`}
+              />
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <FormControl size="small" sx={{ minWidth: 150 }}>
+                <InputLabel>Mức ưu tiên</InputLabel>
+                <Select
+                  label="Mức ưu tiên"
+                  value={ticketPriorityFilter}
+                  onChange={(e) => setTicketPriorityFilter(e.target.value)}
+                >
+                  <MenuItem value="ALL">Tất cả (VIP lên đầu)</MenuItem>
+                  <MenuItem value="VIP">Chỉ Pro VIP ưu tiên</MenuItem>
+                  <MenuItem value="NORMAL">Tiêu chuẩn</MenuItem>
+                </Select>
+              </FormControl>
+
+              <FormControl size="small" sx={{ minWidth: 150 }}>
+                <InputLabel>Trạng thái</InputLabel>
+                <Select
+                  label="Trạng thái"
+                  value={ticketStatusFilter}
+                  onChange={(e) => setTicketStatusFilter(e.target.value)}
+                >
+                  <MenuItem value="ALL">Tất cả trạng thái</MenuItem>
+                  <MenuItem value="OPEN">Chờ xử lý</MenuItem>
+                  <MenuItem value="IN_PROGRESS">Đang xử lý</MenuItem>
+                  <MenuItem value="RESOLVED">Đã giải quyết</MenuItem>
+                  <MenuItem value="CLOSED">Đã đóng</MenuItem>
+                </Select>
+              </FormControl>
+            </div>
+          </div>
+
+          {ticketsLoading ? (
+            <LoadingState cards={2} />
+          ) : tickets.length === 0 ? (
+            <EmptyState
+              title="Chưa có yêu cầu hỗ trợ nào"
+              description="Các yêu cầu từ thành viên Mochi Pro VIP sẽ tự động được ghim lên trên cùng kèm thông báo real-time."
+              mood="happy"
+            />
+          ) : (
+            <div className={styles.tableWrap}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th>Ưu tiên</th>
+                    <th>Người gửi</th>
+                    <th>Nội dung yêu cầu</th>
+                    <th>Trạng thái</th>
+                    <th>Thời gian</th>
+                    <th>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tickets.map((t) => (
+                    <tr
+                      key={t.id}
+                      style={
+                        t.priority === 'VIP'
+                          ? { background: 'rgba(255, 228, 132, 0.14)' }
+                          : undefined
+                      }
+                    >
+                      <td>
+                        {t.priority === 'VIP' ? (
+                          <VipBadge size="xs" label="VIP ƯU TIÊN" />
+                        ) : (
+                          <Chip size="small" label="Tiêu chuẩn" variant="outlined" />
+                        )}
+                      </td>
+                      <td>
+                        <strong>{t.user.fullName}</strong>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--mochi-text-muted)' }}>{t.user.email}</div>
+                      </td>
+                      <td style={{ maxWidth: 360 }}>
+                        <strong>{t.subject}</strong>
+                        <div style={{ fontSize: '0.82rem', color: 'var(--mochi-text-secondary)', marginTop: 2 }}>
+                          {t.message}
+                        </div>
+                        {t.adminReply && (
+                          <div style={{ fontSize: '0.78rem', color: 'var(--mochi-mint)', marginTop: 4 }}>
+                            Đã trả lời: {t.adminReply}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <Chip
+                          size="small"
+                          color={
+                            t.status === 'RESOLVED'
+                              ? 'success'
+                              : t.status === 'IN_PROGRESS'
+                              ? 'info'
+                              : t.status === 'OPEN'
+                              ? 'warning'
+                              : 'default'
+                          }
+                          label={
+                            t.status === 'OPEN'
+                              ? 'Chờ xử lý'
+                              : t.status === 'IN_PROGRESS'
+                              ? 'Đang xử lý'
+                              : t.status === 'RESOLVED'
+                              ? 'Đã giải quyết'
+                              : 'Đã đóng'
+                          }
+                        />
+                      </td>
+                      <td style={{ fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
+                        {formatDateVN(t.createdAt, 'DD/MM/YYYY HH:mm')}
+                      </td>
+                      <td>
+                        <Button
+                          size="small"
+                          variant={t.priority === 'VIP' ? 'contained' : 'outlined'}
+                          color={t.priority === 'VIP' ? 'secondary' : 'primary'}
+                          startIcon={<MessageSquareReply size={14} />}
+                          onClick={() => {
+                            setReplyTarget(t);
+                            setReplyForm({
+                              status: t.status === 'OPEN' ? 'RESOLVED' : t.status,
+                              adminReply: t.adminReply || '',
+                            });
+                          }}
+                        >
+                          Phản hồi
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Admin Reply Support Ticket Modal */}
+      <Dialog open={Boolean(replyTarget)} onClose={() => setReplyTarget(null)} maxWidth="sm" fullWidth>
+        <form onSubmit={handleReplyTicket}>
+          <DialogTitle sx={{ fontWeight: 800, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <span>Phản hồi yêu cầu hỗ trợ</span>
+            {replyTarget?.priority === 'VIP' && <VipBadge size="xs" label="VIP ƯU TIÊN" />}
+          </DialogTitle>
+          {replyTarget && (
+            <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '8px !important' }}>
+              <div style={{ padding: 12, borderRadius: 12, background: 'var(--mochi-surface-soft)' }}>
+                <div style={{ fontSize: '0.84rem', fontWeight: 800 }}>{replyTarget.subject}</div>
+                <div style={{ fontSize: '0.82rem', color: 'var(--mochi-text-secondary)', marginTop: 4 }}>
+                  {replyTarget.message}
+                </div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--mochi-text-muted)', marginTop: 6 }}>
+                  Người gửi: {replyTarget.user.fullName} ({replyTarget.user.email})
+                </div>
+              </div>
+
+              <FormControl fullWidth size="small">
+                <InputLabel>Trạng thái xử lý</InputLabel>
+                <Select
+                  label="Trạng thái xử lý"
+                  value={replyForm.status}
+                  onChange={(e) =>
+                    setReplyForm({
+                      ...replyForm,
+                      status: e.target.value as 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED',
+                    })
+                  }
+                >
+                  <MenuItem value="IN_PROGRESS">Đang xử lý</MenuItem>
+                  <MenuItem value="RESOLVED">Đã giải quyết</MenuItem>
+                  <MenuItem value="CLOSED">Đã đóng</MenuItem>
+                </Select>
+              </FormControl>
+
+              <TextField
+                label="Nội dung phản hồi gửi khách hàng"
+                placeholder="Nhập câu trả lời chi tiết — khách hàng sẽ nhận thông báo real-time ngay lập tức..."
+                value={replyForm.adminReply}
+                onChange={(e) => setReplyForm({ ...replyForm, adminReply: e.target.value })}
+                multiline
+                minRows={4}
+                required
+                fullWidth
+              />
+            </DialogContent>
+          )}
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button onClick={() => setReplyTarget(null)} color="inherit">
+              Hủy
+            </Button>
+            <Button type="submit" variant="contained" disabled={replySaving}>
+              {replySaving ? 'Đang gửi...' : 'Gửi phản hồi'}
+            </Button>
+          </DialogActions>
+        </form>
+      </Dialog>
 
       {/* Change User Plan Modal */}
       <Dialog open={Boolean(planTarget)} onClose={() => setPlanTarget(null)} maxWidth="xs" fullWidth>

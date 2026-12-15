@@ -110,6 +110,7 @@ interface LinkedUserSummary {
   fullName: string;
   email: string;
   avatarUrl: string | null;
+  isVip?: boolean;
 }
 
 interface MemberBalance {
@@ -650,7 +651,15 @@ router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) =
       include: {
         members: {
           include: {
-            linkedUser: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
+            linkedUser: {
+              select: {
+                id: true,
+                fullName: true,
+                email: true,
+                avatarUrl: true,
+                subscription: { select: { plan: true, status: true, currentPeriodEnd: true } },
+              },
+            },
           },
           orderBy: [{ isOwner: 'desc' }, { createdAt: 'asc' }],
         },
@@ -680,7 +689,30 @@ router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) =
     });
     if (!group) throw new AppError('Không tìm thấy nhóm chia bill', 404);
 
-    const acceptedMembers = group.members.filter((m) => m.inviteStatus === 'ACCEPTED');
+    const now = new Date();
+    const mapLinkedUser = (
+      u?: {
+        id: string;
+        fullName: string;
+        email: string;
+        avatarUrl: string | null;
+        subscription?: { plan: string; status: string; currentPeriodEnd: Date | null } | null;
+      } | null
+    ): LinkedUserSummary | null => {
+      if (!u) return null;
+      const sub = u.subscription;
+      const isVip = Boolean(
+        sub &&
+          sub.plan === 'PRO_YEARLY' &&
+          sub.status === 'ACTIVE' &&
+          (!sub.currentPeriodEnd || sub.currentPeriodEnd >= now)
+      );
+      return { id: u.id, fullName: u.fullName, email: u.email, avatarUrl: u.avatarUrl, isVip };
+    };
+
+    const acceptedMembers = group.members
+      .filter((m) => m.inviteStatus === 'ACCEPTED')
+      .map((m) => ({ ...m, linkedUser: mapLinkedUser(m.linkedUser) }));
     const pendingInviteMembers = group.members
       .filter((m) => m.inviteStatus === 'PENDING')
       .map((m) => ({
@@ -688,7 +720,7 @@ router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) =
         name: m.name,
         avatarColor: m.avatarColor,
         linkedUserId: m.linkedUserId,
-        linkedUser: m.linkedUser || null,
+        linkedUser: mapLinkedUser(m.linkedUser),
         invitedAt: m.createdAt,
       }));
 

@@ -121,6 +121,26 @@ enum DebtStatus {
   PAID
 }
 
+enum SupportPriority {
+  NORMAL
+  VIP
+}
+
+enum SupportStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum SupportCategory {
+  BILLING
+  BUG
+  FEATURE
+  ACCOUNT
+  OTHER
+}
+
 model User {
   id           String   @id @default(uuid())
   email        String   @unique
@@ -152,6 +172,7 @@ model User {
   gamification          UserGamification?
   storeItems            UserStoreItem[]
   debts                 Debt[]
+  supportTickets        SupportTicket[]
 
   @@map("users")
 }
@@ -663,6 +684,27 @@ model DebtRepayment {
 
   @@index([debtId, paidAt])
   @@map("debt_repayments")
+}
+
+model SupportTicket {
+  id              String          @id @default(uuid())
+  userId          String          @map("user_id")
+  subject         String
+  message         String          @db.Text
+  category        SupportCategory @default(OTHER)
+  priority        SupportPriority @default(NORMAL)
+  status          SupportStatus   @default(OPEN)
+  adminReply      String?         @map("admin_reply") @db.Text
+  repliedAt       DateTime?       @map("replied_at")
+  repliedByUserId String?         @map("replied_by_user_id")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([priority, status, createdAt])
+  @@map("support_tickets")
 }
 
 

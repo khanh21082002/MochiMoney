@@ -9,11 +9,13 @@ import {
   DialogContent,
   DialogTitle,
 } from '@mui/material';
-import { Check, Copy, Crown, QrCode, Sparkles, Zap } from 'lucide-react';
+import { Check, Copy, Crown, Headphones, QrCode, Sparkles, Zap } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { api, getApiErrorMessage } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { MochiMascot } from '../../components/mascot/MochiMascot';
+import { VipBadge } from '../../components/common/VipBadge';
 import { CuteProgressBar, ErrorState, LoadingState } from '../../components/common';
 import { formatCurrency, formatDateVN } from '../../utils/format';
 import { isNativeMobileApp } from '../../utils/nativeMobile';
@@ -62,6 +64,7 @@ interface ActiveCheckout {
 export const PricingPage: React.FC = () => {
   const { refreshUser, bumpDataVersion } = useAuth();
   const { showToast } = useToast();
+  const navigate = useNavigate();
 
   const [data, setData] = useState<BillingStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -160,22 +163,39 @@ export const PricingPage: React.FC = () => {
               <h2 style={{ margin: 0, fontSize: '1.5rem', fontWeight: 800 }}>
                 {subscription.isPro ? `Bạn đang dùng ${subscription.planName}` : 'Nâng cấp Mochi Pro'}
               </h2>
-              <Chip
-                icon={<Crown size={14} />}
-                label={subscription.isPro ? 'PRO ACTIVE' : 'GÓI MIỄN PHÍ'}
-                color={subscription.isPro ? 'secondary' : 'default'}
-                size="small"
-              />
+              {subscription.isVip ? (
+                <VipBadge size="md" label="MOCHI PRO VIP" onClick={() => navigate('/support')} />
+              ) : (
+                <Chip
+                  icon={<Crown size={14} />}
+                  label={subscription.isPro ? 'PRO ACTIVE' : 'GÓI MIỄN PHÍ'}
+                  color={subscription.isPro ? 'secondary' : 'default'}
+                  size="small"
+                />
+              )}
             </div>
             <p style={{ margin: '6px 0 0', color: 'var(--mochi-text-secondary)', maxWidth: 580, lineHeight: 1.55 }}>
-              {subscription.isPro && subscription.currentPeriodEnd
+              {subscription.isVip && subscription.currentPeriodEnd
+                ? `Bạn đang sở hữu Huy hiệu Mochi Pro VIP, kênh Hỗ trợ ưu tiên phản hồi < 2 giờ và toàn bộ đặc quyền Mochi Pro không giới hạn đến ${formatDateVN(subscription.currentPeriodEnd)}.`
+                : subscription.isPro && subscription.currentPeriodEnd
                 ? `Toàn bộ tính năng Mochi AI (nhập câu tự nhiên, quét hóa đơn OCR, tư vấn AI) và số lượng ví/mục tiêu đang mở không giới hạn đến ${formatDateVN(subscription.currentPeriodEnd)}.`
                 : 'Mở khóa Nhập chi tiêu siêu tốc bằng AI, Quét ảnh hóa đơn OCR, Mochi AI Coach không giới hạn và quản lý không giới hạn ví & mục tiêu.'}
             </p>
           </div>
         </div>
 
-        {!subscription.isPro && !subscription.trialUsed && (
+        {subscription.isVip ? (
+          <Button
+            variant="contained"
+            color="secondary"
+            size="large"
+            startIcon={<Headphones size={18} />}
+            onClick={() => navigate('/support')}
+            sx={{ px: 3, py: 1.2 }}
+          >
+            Mở Hỗ trợ ưu tiên VIP
+          </Button>
+        ) : !subscription.isPro && !subscription.trialUsed ? (
           <Button
             variant="contained"
             size="large"
@@ -186,7 +206,7 @@ export const PricingPage: React.FC = () => {
           >
             {busyPlan === 'TRIAL' ? 'Đang kích hoạt...' : 'Dùng thử Pro 14 ngày miễn phí'}
           </Button>
-        )}
+        ) : null}
       </section>
 
       {/* Current Quota Status */}

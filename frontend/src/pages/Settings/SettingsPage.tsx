@@ -18,6 +18,7 @@ import {
 } from '@mui/material';
 import { Download, LogOut, Trash2, Upload } from 'lucide-react';
 import { api, getApiErrorMessage, resolveAssetUrl } from '../../services/api';
+import { VipBadge } from '../../components/common/VipBadge';
 import { useAuth } from '../../context/AuthContext';
 import { useMochiTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
@@ -174,11 +175,25 @@ export const SettingsPage: React.FC = () => {
     <div className={styles.page}>
       {/* Profile */}
       <form className={styles.card} onSubmit={handleSaveProfile}>
-        <h3 className={styles.title}>Thông tin cá nhân</h3>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <h3 className={styles.title} style={{ margin: 0 }}>Thông tin cá nhân</h3>
+          {user?.subscription?.isVip && (
+            <VipBadge size="sm" label="MOCHI PRO VIP" onClick={() => navigate('/support')} />
+          )}
+        </div>
         <div className={styles.avatarRow}>
           <Avatar
             src={resolveAssetUrl(user?.avatarUrl)}
-            sx={{ width: 68, height: 68, bgcolor: 'var(--mochi-pink)', fontSize: '1.5rem', fontWeight: 800 }}
+            sx={{
+              width: 68,
+              height: 68,
+              bgcolor: 'var(--mochi-pink)',
+              fontSize: '1.5rem',
+              fontWeight: 800,
+              ...(user?.subscription?.isVip
+                ? { boxShadow: '0 0 0 3px #FFE484, 0 0 0 5px rgba(245,166,35,0.45)' }
+                : {}),
+            }}
           >
             {user?.fullName?.[0]?.toUpperCase() || 'M'}
           </Avatar>

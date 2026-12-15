@@ -28,6 +28,7 @@ import adminRoutes from './modules/admin/admin.routes';
 import bankSyncRoutes from './modules/bankSync/bankSync.routes';
 import storeRoutes from './modules/store/store.routes';
 import debtsRoutes from './modules/debts/debts.routes';
+import supportRoutes from './modules/support/support.routes';
 
 export function createApp() {
   const app = express();
@@ -104,6 +105,7 @@ export function createApp() {
   app.use('/api/bank-sync', bankSyncRoutes);
   app.use('/api/store', storeRoutes);
   app.use('/api/debts', debtsRoutes);
+  app.use('/api/support', supportRoutes);
 
   app.use((_req, res) => {
     res.status(404).json({ success: false, message: 'Endpoint không tồn tại' });

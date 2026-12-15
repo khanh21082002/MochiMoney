@@ -44,8 +44,11 @@ import {
   AlertTriangle,
   Trophy,
   Repeat,
+  Headphones,
+  MessageSquareHeart,
 } from 'lucide-react';
 import { MochiMascot } from '../mascot/MochiMascot';
+import { VipBadge } from '../common/VipBadge';
 import { TransactionModal } from '../modals/TransactionModal';
 import { useAuth } from '../../context/AuthContext';
 import { useMochiTheme } from '../../context/ThemeContext';
@@ -67,6 +70,7 @@ const NAV_ITEMS = [
   { to: '/journal', label: 'Nhật ký', icon: BookHeart },
   { to: '/mochi-ai', label: 'Mochi AI', icon: Sparkles },
   { to: '/store', label: 'Mochi Store', icon: Store },
+  { to: '/support', label: 'Hỗ trợ VIP', icon: Headphones },
   { to: '/settings', label: 'Cài đặt', icon: Settings },
 ];
 
@@ -102,6 +106,15 @@ function getNotificationVisual(n: NotificationItem): {
   }
   if (kind === 'GROUP_SETTLEMENT_REJECTED') {
     return { icon: <AlertCircle size={18} />, bg: 'rgba(239, 107, 126, 0.18)', color: '#DC4C64' };
+  }
+  if (kind === 'VIP_SUPPORT_TICKET') {
+    return { icon: <Crown size={18} />, bg: 'rgba(255, 212, 82, 0.28)', color: '#B4690E' };
+  }
+  if (kind === 'SUPPORT_TICKET') {
+    return { icon: <Headphones size={18} />, bg: 'rgba(155, 130, 232, 0.18)', color: '#7C5CE6' };
+  }
+  if (kind === 'SUPPORT_REPLIED') {
+    return { icon: <MessageSquareHeart size={18} />, bg: 'rgba(72, 199, 155, 0.2)', color: '#1F9D72' };
   }
   if (n.type === 'BUDGET_100') {
     return { icon: <AlertCircle size={18} />, bg: 'rgba(239, 107, 126, 0.18)', color: '#DC4C64' };
@@ -240,6 +253,10 @@ export const AppLayout: React.FC = () => {
         }
       });
 
+      es.addEventListener('support_updated', () => {
+        window.dispatchEvent(new CustomEvent('mochi-support-updated'));
+      });
+
       es.onerror = () => {
         sseConnectedRef.current = false;
         es?.close();
@@ -345,6 +362,7 @@ export const AppLayout: React.FC = () => {
       ? { label: 'Quản trị Admin' }
       : NAV_ITEMS.find((n) => location.pathname.startsWith(n.to));
   const isPro = Boolean(user?.subscription?.isPro);
+  const isVip = Boolean(user?.subscription?.isVip);
   const isAdmin = user?.role === 'ADMIN';
 
   const SidebarContent = (
@@ -455,16 +473,22 @@ export const AppLayout: React.FC = () => {
               </Button>
             </Tooltip>
 
-            <Button
-              variant={isPro ? 'outlined' : 'contained'}
-              color="secondary"
-              size="small"
-              startIcon={<Crown size={15} />}
-              onClick={() => navigate('/pricing')}
-              sx={{ display: { xs: 'none', md: 'inline-flex' } }}
-            >
-              {isPro ? 'Mochi Pro' : 'Nâng cấp Pro'}
-            </Button>
+            {isVip ? (
+              <div style={{ display: 'inline-flex', alignItems: 'center' }}>
+                <VipBadge size="md" label="Mochi Pro VIP" onClick={() => navigate('/support')} />
+              </div>
+            ) : (
+              <Button
+                variant={isPro ? 'outlined' : 'contained'}
+                color="secondary"
+                size="small"
+                startIcon={<Crown size={15} />}
+                onClick={() => navigate('/pricing')}
+                sx={{ display: { xs: 'none', md: 'inline-flex' } }}
+              >
+                {isPro ? 'Mochi Pro' : 'Nâng cấp Pro'}
+              </Button>
+            )}
 
             <Button
               variant="contained"
@@ -626,9 +650,16 @@ export const AppLayout: React.FC = () => {
                   onClick={() => {
                     if (!n.isRead) handleMarkRead(n.id);
                     const groupId = typeof n.metadata?.groupId === 'string' ? n.metadata.groupId : '';
+                    const kind = typeof n.metadata?.kind === 'string' ? n.metadata.kind : '';
                     if (groupId) {
                       setNotifAnchor(null);
                       navigate('/group-split');
+                    } else if (kind === 'VIP_SUPPORT_TICKET' || kind === 'SUPPORT_TICKET') {
+                      setNotifAnchor(null);
+                      navigate('/admin');
+                    } else if (kind === 'SUPPORT_REPLIED') {
+                      setNotifAnchor(null);
+                      navigate('/support');
                     }
                   }}
                 >

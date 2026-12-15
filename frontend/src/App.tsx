@@ -22,6 +22,7 @@ import { GroupSplitPage } from './pages/GroupSplit/GroupSplitPage';
 import { AdminPage } from './pages/Admin/AdminPage';
 import { MochiStorePage } from './pages/MochiStore/MochiStorePage';
 import { DebtsPage } from './pages/Debts/DebtsPage';
+import { SupportPage } from './pages/Support/SupportPage';
 import { PrivacyPolicyPage, TermsOfServicePage } from './pages/Legal/LegalPages';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -100,6 +101,7 @@ export const App: React.FC = () => (
               <Route path="/mochi-ai" element={<MochiAIPage />} />
               <Route path="/store" element={<MochiStorePage />} />
               <Route path="/pricing" element={<PricingPage />} />
+              <Route path="/support" element={<SupportPage />} />
               <Route
                 path="/admin"
                 element={

@@ -1,0 +1,77 @@
+@use '../../styles/tokens' as *;
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.hero {
+  @include card-surface;
+  padding: 24px 26px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 18px;
+  background: linear-gradient(135deg, var(--mochi-pink-soft) 0%, var(--mochi-lavender-soft) 100%);
+}
+
+.heroVip {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 228, 132, 0.34) 0%,
+    rgba(255, 214, 224, 0.36) 55%,
+    rgba(197, 180, 227, 0.32) 100%
+  );
+  border: 1.5px solid rgba(217, 138, 0, 0.38);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+
+  @include tablet {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.card {
+  @include card-surface;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ticketList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ticketItem {
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--mochi-surface-soft);
+  border: 1px solid var(--mochi-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ticketItemVip {
+  border-color: rgba(217, 138, 0, 0.4);
+  background: linear-gradient(135deg, rgba(255, 228, 132, 0.14) 0%, var(--mochi-surface-soft) 100%);
+}
+
+.replyBox {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(72, 199, 155, 0.12);
+  border-left: 3.5px solid var(--mochi-mint);
+  font-size: 0.88rem;
+  line-height: 1.55;
+}

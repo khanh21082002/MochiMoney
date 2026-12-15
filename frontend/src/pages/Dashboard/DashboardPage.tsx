@@ -24,6 +24,7 @@ import {
 import { api, getApiErrorMessage } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { MochiMascot } from '../../components/mascot/MochiMascot';
+import { VipBadge } from '../../components/common/VipBadge';
 import {
   CuteProgressBar,
   EmptyState,
@@ -130,8 +131,11 @@ export const DashboardPage: React.FC = () => {
         <div className={styles.greetingGroup}>
           <MochiMascot mood={mascotMood} size={76} />
           <div>
-            <h2 className={styles.greetingTitle}>
-              Xin chào, {user?.fullName || 'bạn thân'}!
+            <h2 className={styles.greetingTitle} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span>Xin chào, {user?.fullName || 'bạn thân'}!</span>
+              {user?.subscription?.isVip && (
+                <VipBadge size="sm" label="PRO VIP" onClick={() => navigate('/support')} />
+              )}
             </h2>
             <p className={styles.greetingSub}>
               Đang xem tổng quan tài chính: <strong>{data.periodLabel}</strong>

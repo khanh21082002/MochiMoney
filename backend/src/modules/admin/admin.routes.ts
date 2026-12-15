@@ -7,6 +7,7 @@ import { validateBody } from '../../middleware/validate';
 import { AppError } from '../../utils/errors';
 import { decimalToNumber, formatVND } from '../../utils/decimal';
 import { PLAN_CATALOG } from '../../utils/planLimits';
+import { createAndPushNotification, pushRealtimeEvent } from '../../utils/realtime';
 
 const router = Router();
 router.use(authenticate, requireAdmin);
@@ -22,6 +23,11 @@ const updateStatusSchema = z.object({
 
 const updateRoleSchema = z.object({
   role: z.enum(['USER', 'ADMIN']),
+});
+
+const replySupportTicketSchema = z.object({
+  status: z.enum(['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED']),
+  adminReply: z.string().trim().min(2, 'Vui lòng nhập nội dung phản hồi').max(2500),
 });
 
 router.get('/overview', async (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -615,6 +621,131 @@ router.post(
       res.json({
         success: true,
         message: `Đã duyệt đơn ${order.orderCode} và kích hoạt ${planMeta.name}!`,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Admin Priority Support Queue (VIP tickets always pinned on top)
+router.get('/support-tickets', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const statusFilter = String(req.query.status || 'ALL').toUpperCase();
+    const priorityFilter = String(req.query.priority || 'ALL').toUpperCase();
+
+    const where: Prisma.SupportTicketWhereInput = {
+      ...(statusFilter !== 'ALL' && ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'].includes(statusFilter)
+        ? { status: statusFilter as 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED' }
+        : {}),
+      ...(priorityFilter !== 'ALL' && ['VIP', 'NORMAL'].includes(priorityFilter)
+        ? { priority: priorityFilter as 'VIP' | 'NORMAL' }
+        : {}),
+    };
+
+    const [tickets, openVipCount, openNormalCount, resolvedCount] = await Promise.all([
+      prisma.supportTicket.findMany({
+        where,
+        include: {
+          user: {
+            select: {
+              id: true,
+              fullName: true,
+              email: true,
+              avatarUrl: true,
+              subscription: { select: { plan: true, status: true, currentPeriodEnd: true } },
+            },
+          },
+        },
+        orderBy: [{ priority: 'desc' }, { createdAt: 'desc' }],
+        take: 100,
+      }),
+      prisma.supportTicket.count({
+        where: { priority: 'VIP', status: { in: ['OPEN', 'IN_PROGRESS'] } },
+      }),
+      prisma.supportTicket.count({
+        where: { priority: 'NORMAL', status: { in: ['OPEN', 'IN_PROGRESS'] } },
+      }),
+      prisma.supportTicket.count({
+        where: { status: { in: ['RESOLVED', 'CLOSED'] } },
+      }),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        stats: {
+          total: tickets.length,
+          openVipCount,
+          openNormalCount,
+          resolvedCount,
+        },
+        tickets: tickets.map((t) => ({
+          id: t.id,
+          subject: t.subject,
+          message: t.message,
+          category: t.category,
+          priority: t.priority,
+          status: t.status,
+          adminReply: t.adminReply,
+          repliedAt: t.repliedAt,
+          createdAt: t.createdAt,
+          updatedAt: t.updatedAt,
+          user: {
+            id: t.user.id,
+            fullName: t.user.fullName,
+            email: t.user.email,
+            avatarUrl: t.user.avatarUrl,
+            plan: t.user.subscription?.plan || 'FREE',
+            isVip:
+              t.user.subscription?.plan === 'PRO_YEARLY' &&
+              t.user.subscription?.status === 'ACTIVE',
+          },
+        })),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch(
+  '/support-tickets/:id/reply',
+  validateBody(replySupportTicketSchema),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const existing = await prisma.supportTicket.findUnique({
+        where: { id: req.params.id },
+      });
+      if (!existing) throw new AppError('Không tìm thấy yêu cầu hỗ trợ', 404);
+
+      const updated = await prisma.supportTicket.update({
+        where: { id: existing.id },
+        data: {
+          status: req.body.status,
+          adminReply: req.body.adminReply,
+          repliedAt: new Date(),
+          repliedByUserId: req.user!.id,
+        },
+      });
+
+      await createAndPushNotification({
+        userId: existing.userId,
+        type: 'SYSTEM',
+        title:
+          existing.priority === 'VIP'
+            ? `Phản hồi ưu tiên VIP: ${existing.subject}`
+            : `Phản hồi yêu cầu hỗ trợ: ${existing.subject}`,
+        message: req.body.adminReply.slice(0, 180),
+        metadata: { kind: 'SUPPORT_REPLIED', ticketId: existing.id },
+      });
+
+      pushRealtimeEvent(existing.userId, 'support_updated', { ticketId: existing.id });
+
+      res.json({
+        success: true,
+        message: 'Đã gửi phản hồi và thông báo cho người dùng!',
+        data: updated,
       });
     } catch (err) {
       next(err);

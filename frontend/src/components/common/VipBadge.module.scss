@@ -1,0 +1,67 @@
+.vipBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  color: #5C3400;
+  background: linear-gradient(125deg, #FFE484 0%, #FFB84D 45%, #FFD6E0 100%);
+  border: 1.5px solid rgba(217, 138, 0, 0.45);
+  box-shadow: 0 3px 12px rgba(245, 166, 35, 0.3);
+  border-radius: 999px;
+  position: relative;
+  overflow: hidden;
+  white-space: nowrap;
+  user-select: none;
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      110deg,
+      transparent 20%,
+      rgba(255, 255, 255, 0.65) 50%,
+      transparent 80%
+    );
+    transform: translateX(-120%);
+    animation: mochiVipShimmer 3.4s ease-in-out infinite;
+    pointer-events: none;
+  }
+}
+
+.xs {
+  font-size: 0.68rem;
+  padding: 2px 8px;
+  gap: 4px;
+}
+
+.sm {
+  font-size: 0.74rem;
+  padding: 3px 10px;
+}
+
+.md {
+  font-size: 0.82rem;
+  padding: 5px 13px;
+}
+
+.clickable {
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+
+  &:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 5px 16px rgba(245, 166, 35, 0.42);
+  }
+}
+
+@keyframes mochiVipShimmer {
+  0% {
+    transform: translateX(-130%);
+  }
+  40%,
+  100% {
+    transform: translateX(130%);
+  }
+}

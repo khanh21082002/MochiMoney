@@ -16,6 +16,7 @@ export interface UserSubscription {
   plan: 'FREE' | 'PRO_MONTHLY' | 'PRO_YEARLY';
   status: 'ACTIVE' | 'TRIALING' | 'EXPIRED' | 'CANCELLED';
   isPro: boolean;
+  isVip?: boolean;
   isTrial: boolean;
   trialUsed: boolean;
   trialEndsAt?: string | null;

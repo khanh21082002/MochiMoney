@@ -1,0 +1,68 @@
+@use '../../styles/tokens' as *;
+
+.wrapper {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 15% 15%, var(--mochi-pink-soft) 0%, transparent 45%),
+    radial-gradient(circle at 85% 85%, var(--mochi-lavender-soft) 0%, transparent 45%),
+    var(--mochi-bg);
+}
+
+.card {
+  @include card-surface;
+  width: 100%;
+  max-width: 440px;
+  padding: 36px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.header {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.title {
+  margin: 0;
+  font-size: 1.55rem;
+  font-weight: 800;
+}
+
+.subtitle {
+  margin: 0;
+  color: var(--mochi-text-secondary);
+  font-size: 0.94rem;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.demoHint {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--mochi-mint-soft);
+  color: var(--mochi-text);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.footer {
+  text-align: center;
+  font-size: 0.92rem;
+  color: var(--mochi-text-secondary);
+
+  a {
+    color: var(--mochi-pink);
+    font-weight: 800;
+  }
+}

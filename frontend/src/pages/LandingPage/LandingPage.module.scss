@@ -1,0 +1,147 @@
+@use '../../styles/tokens' as *;
+
+.page {
+  min-height: 100vh;
+  background: radial-gradient(circle at 12% 10%, var(--mochi-pink-soft) 0%, transparent 40%),
+    radial-gradient(circle at 88% 15%, var(--mochi-lavender-soft) 0%, transparent 42%),
+    radial-gradient(circle at 50% 90%, var(--mochi-mint-soft) 0%, transparent 45%),
+    var(--mochi-bg);
+}
+
+.navbar {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 20px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 800;
+  font-size: 1.3rem;
+}
+
+.hero {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 40px 24px 64px;
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  align-items: center;
+  gap: 44px;
+
+  @include tablet {
+    grid-template-columns: 1fr;
+    text-align: center;
+  }
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: $radius-pill;
+  background: var(--mochi-surface);
+  border: 1px solid var(--mochi-border);
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--mochi-pink);
+  margin-bottom: 18px;
+}
+
+.heroTitle {
+  margin: 0 0 18px;
+  font-size: clamp(2.1rem, 4.2vw, 3.3rem);
+  font-weight: 800;
+  line-height: 1.18;
+  color: var(--mochi-text);
+}
+
+.gradientText {
+  background: linear-gradient(135deg, #EE7B9B 0%, #9B82E8 55%, #3EBC8F 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.heroDesc {
+  margin: 0 0 28px;
+  font-size: 1.08rem;
+  color: var(--mochi-text-secondary);
+  line-height: 1.7;
+  max-width: 560px;
+
+  @include tablet {
+    margin-inline: auto;
+  }
+}
+
+.heroActions {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+
+  @include tablet {
+    justify-content: center;
+  }
+}
+
+.showcaseCard {
+  @include card-surface;
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.previewMetric {
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--mochi-bg-subtle);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.featuresSection {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 16px 24px 80px;
+}
+
+.featuresGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 20px;
+  margin-top: 28px;
+}
+
+.featureCard {
+  @include card-surface;
+  @include card-hover;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.featureIcon {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.footer {
+  text-align: center;
+  padding: 26px 24px 40px;
+  color: var(--mochi-text-muted);
+  font-weight: 600;
+  font-size: 0.9rem;
+}

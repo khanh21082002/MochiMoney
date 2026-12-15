@@ -1,0 +1,45 @@
+// Mochi Money Pastel Design Tokens (CSS Custom Properties backed)
+$radius-sm: 12px;
+$radius-md: 18px;
+$radius-lg: 24px;
+$radius-pill: 9999px;
+
+$transition-fast: 180ms cubic-bezier(0.22, 1, 0.36, 1);
+$transition-smooth: 320ms cubic-bezier(0.22, 1, 0.36, 1);
+
+$sidebar-width: 264px;
+$topbar-height: 72px;
+
+@mixin card-surface {
+  background: var(--mochi-surface);
+  border: 1px solid var(--mochi-border);
+  border-radius: $radius-lg;
+  box-shadow: var(--mochi-shadow-card);
+  transition: transform $transition-fast, box-shadow $transition-fast, border-color $transition-fast;
+}
+
+@mixin card-hover {
+  &:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--mochi-shadow-hover);
+    border-color: var(--mochi-border-hover);
+  }
+}
+
+@mixin glass-surface {
+  background: var(--mochi-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+@mixin mobile {
+  @media (max-width: 767px) {
+    @content;
+  }
+}
+
+@mixin tablet {
+  @media (max-width: 1100px) {
+    @content;
+  }
+}

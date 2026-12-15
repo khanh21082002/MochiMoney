@@ -1,0 +1,431 @@
+.wrapper {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  user-select: none;
+
+  &.interactive {
+    cursor: pointer;
+  }
+}
+
+.svg {
+  overflow: visible;
+  display: block;
+}
+
+/* Jelly squishy breathing body */
+.bodyGroup {
+  transform-box: fill-box;
+  transform-origin: 50% 95%;
+}
+
+.animated .bodyGroup {
+  animation: mochiSquish 3.2s ease-in-out infinite;
+}
+
+.celebrating .bodyGroup {
+  animation: mochiJumpCelebrate 1.15s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+}
+
+.worried .bodyGroup {
+  animation: mochiWorriedWobble 2.4s ease-in-out infinite;
+}
+
+.sleeping .bodyGroup {
+  animation: mochiSleepBreath 4.2s ease-in-out infinite;
+}
+
+.poked .bodyGroup {
+  animation: mochiPokeBoing 560ms cubic-bezier(0.34, 1.56, 0.64, 1) !important;
+}
+
+.wrapper.interactive:hover .bodyGroup {
+  animation: mochiHoverPerk 650ms ease-in-out infinite;
+}
+
+/* Ground shadow synced with body squish/jump */
+.shadow {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+
+.animated .shadow {
+  animation: mochiShadowBreath 3.2s ease-in-out infinite;
+}
+
+.celebrating .shadow {
+  animation: mochiShadowJump 1.15s ease-in-out infinite;
+}
+
+/* Natural eye blinking */
+.eyesGroup {
+  transform-box: fill-box;
+  transform-origin: 50% 55%;
+}
+
+.animated .eyesGroup {
+  animation: mochiBlink 4.2s ease-in-out infinite;
+}
+
+/* Sprout / hat / flower gentle sway */
+.headAccessory {
+  transform-box: fill-box;
+  transform-origin: 50% 90%;
+}
+
+.animated .headAccessory {
+  animation: mochiSway 2.8s ease-in-out infinite;
+}
+
+/* Cute paws */
+.pawLeft {
+  transform-box: fill-box;
+  transform-origin: 85% 50%;
+}
+
+.pawRight {
+  transform-box: fill-box;
+  transform-origin: 15% 50%;
+}
+
+.animated .pawLeft {
+  animation: mochiPawIdleL 2.6s ease-in-out infinite;
+}
+
+.animated .pawRight {
+  animation: mochiPawIdleR 2.6s ease-in-out infinite;
+}
+
+.waving .pawLeft {
+  animation: mochiWavePaw 0.72s ease-in-out infinite !important;
+}
+
+.celebrating .pawLeft {
+  animation: mochiCheerL 0.58s ease-in-out infinite !important;
+}
+
+.celebrating .pawRight {
+  animation: mochiCheerR 0.58s ease-in-out infinite !important;
+}
+
+.wrapper.interactive:hover .pawLeft {
+  animation: mochiWavePaw 0.55s ease-in-out infinite !important;
+}
+
+/* Cheeks warm pulse */
+.cheeks {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+
+.animated .cheeks {
+  animation: mochiBlush 3.2s ease-in-out infinite;
+}
+
+/* Sparkles & bubbles */
+.sparkleA {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: mochiTwinkle 2s ease-in-out infinite;
+}
+
+.sparkleB {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: mochiTwinkle 2.4s ease-in-out 0.6s infinite;
+}
+
+.sparkleC {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: mochiTwinkle 1.8s ease-in-out 1.1s infinite;
+}
+
+.sleepZzz {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: mochiFloatZzz 2.6s ease-in-out infinite;
+}
+
+.thinkBubble {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: mochiThinkPulse 2s ease-in-out infinite;
+}
+
+/* Interactive poke hearts + mini cheer bubble */
+.pokeHearts {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  display: flex;
+  gap: 6px;
+  animation: mochiHeartsUp 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cheerBubble {
+  position: absolute;
+  top: -34px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--mochi-surface);
+  color: var(--mochi-pink);
+  border: 1.5px solid var(--mochi-border-hover);
+  box-shadow: 0 6px 18px rgba(133, 98, 128, 0.16);
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 35;
+  animation: mochiBubblePop 1.6s ease forwards;
+}
+
+@keyframes mochiSquish {
+  0%, 100% {
+    transform: translateY(0) scale(1, 1);
+  }
+  25% {
+    transform: translateY(1.5px) scale(1.035, 0.965);
+  }
+  55% {
+    transform: translateY(-4.5px) scale(0.975, 1.03);
+  }
+  80% {
+    transform: translateY(0.8px) scale(1.02, 0.985);
+  }
+}
+
+@keyframes mochiJumpCelebrate {
+  0%, 100% {
+    transform: translateY(0) scale(1.05, 0.94);
+  }
+  45% {
+    transform: translateY(-10px) scale(0.95, 1.07);
+  }
+  75% {
+    transform: translateY(1px) scale(1.04, 0.96);
+  }
+}
+
+@keyframes mochiWorriedWobble {
+  0%, 100% {
+    transform: translateX(0) rotate(0deg);
+  }
+  25% {
+    transform: translateX(-1.5px) rotate(-1.6deg);
+  }
+  75% {
+    transform: translateX(1.5px) rotate(1.6deg);
+  }
+}
+
+@keyframes mochiSleepBreath {
+  0%, 100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.055, 0.945);
+  }
+}
+
+@keyframes mochiHoverPerk {
+  0%, 100% {
+    transform: translateY(-2px) scale(1.03, 0.98);
+  }
+  50% {
+    transform: translateY(-6px) scale(0.98, 1.04);
+  }
+}
+
+@keyframes mochiPokeBoing {
+  0% {
+    transform: scale(1, 1);
+  }
+  25% {
+    transform: translateY(4px) scale(1.18, 0.82);
+  }
+  55% {
+    transform: translateY(-12px) scale(0.9, 1.12);
+  }
+  80% {
+    transform: translateY(1px) scale(1.05, 0.96);
+  }
+  100% {
+    transform: scale(1, 1);
+  }
+}
+
+@keyframes mochiShadowBreath {
+  0%, 100% {
+    transform: scaleX(1);
+    opacity: 0.58;
+  }
+  55% {
+    transform: scaleX(0.86);
+    opacity: 0.38;
+  }
+}
+
+@keyframes mochiShadowJump {
+  0%, 100% {
+    transform: scaleX(1.06);
+    opacity: 0.62;
+  }
+  45% {
+    transform: scaleX(0.72);
+    opacity: 0.28;
+  }
+}
+
+@keyframes mochiBlink {
+  0%, 44%, 49%, 92%, 97%, 100% {
+    transform: scaleY(1);
+  }
+  46.5%, 94.5% {
+    transform: scaleY(0.08);
+  }
+}
+
+@keyframes mochiSway {
+  0%, 100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}
+
+@keyframes mochiPawIdleL {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-9deg);
+  }
+}
+
+@keyframes mochiPawIdleR {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(9deg);
+  }
+}
+
+@keyframes mochiWavePaw {
+  0%, 100% {
+    transform: rotate(-18deg) translateY(-4px);
+  }
+  50% {
+    transform: rotate(22deg) translateY(-9px);
+  }
+}
+
+@keyframes mochiCheerL {
+  0%, 100% {
+    transform: rotate(-12deg) translateY(0);
+  }
+  50% {
+    transform: rotate(18deg) translateY(-6px);
+  }
+}
+
+@keyframes mochiCheerR {
+  0%, 100% {
+    transform: rotate(12deg) translateY(0);
+  }
+  50% {
+    transform: rotate(-18deg) translateY(-6px);
+  }
+}
+
+@keyframes mochiBlush {
+  0%, 100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 0.92;
+  }
+}
+
+@keyframes mochiTwinkle {
+  0%, 100% {
+    transform: scale(0.72) rotate(0deg);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.18) rotate(18deg);
+    opacity: 1;
+  }
+}
+
+@keyframes mochiFloatZzz {
+  0% {
+    transform: translate(0, 4px) scale(0.85);
+    opacity: 0.2;
+  }
+  50% {
+    transform: translate(4px, -4px) scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(8px, -10px) scale(0.92);
+    opacity: 0;
+  }
+}
+
+@keyframes mochiThinkPulse {
+  0%, 100% {
+    transform: translateY(0) scale(0.95);
+  }
+  50% {
+    transform: translateY(-3px) scale(1.08);
+  }
+}
+
+@keyframes mochiHeartsUp {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.7);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(-50%, -8px) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -26px) scale(0.9);
+  }
+}
+
+@keyframes mochiBubblePop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.85);
+  }
+  15%, 78% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -8px) scale(0.95);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animated *,
+  .celebrating *,
+  .worried *,
+  .sleeping * {
+    animation: none !important;
+  }
+}

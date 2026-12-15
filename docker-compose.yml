@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: mochi-money-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mochi_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mochi_secret_2026}
+      POSTGRES_DB: ${POSTGRES_DB:-mochi_money}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - mochi_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mochi_user} -d ${POSTGRES_DB:-mochi_money}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  mochi_pg_data:

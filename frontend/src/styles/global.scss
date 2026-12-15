@@ -1,0 +1,186 @@
+@use './tokens' as *;
+
+:root,
+[data-theme='light'] {
+  --mochi-bg: #FFF9F5;
+  --mochi-bg-subtle: #FFF2EC;
+  --mochi-surface: #FFFFFF;
+  --mochi-surface-soft: #FDF7FA;
+  --mochi-glass: rgba(255, 255, 255, 0.84);
+  --mochi-text: #3B3049;
+  --mochi-text-secondary: #756887;
+  --mochi-text-muted: #9D91AE;
+
+  --mochi-pink: #F28BA8;
+  --mochi-pink-soft: #FDE7EE;
+  --mochi-lavender: #A78BFA;
+  --mochi-lavender-soft: #EFE9FE;
+  --mochi-mint: #48C79B;
+  --mochi-mint-soft: #E2F8F0;
+  --mochi-peach: #F9B27A;
+  --mochi-peach-soft: #FFF0E3;
+  --mochi-sky: #6EC3E6;
+  --mochi-sky-soft: #E6F6FC;
+  --mochi-warning: #F5A623;
+  --mochi-warning-soft: #FFF5DF;
+  --mochi-danger: #EF6B7E;
+  --mochi-danger-soft: #FEE9EC;
+
+  --mochi-border: #F2E6EE;
+  --mochi-border-hover: #E9C7D8;
+  --mochi-shadow-card: 0 8px 24px rgba(133, 98, 128, 0.07);
+  --mochi-shadow-hover: 0 14px 32px rgba(133, 98, 128, 0.13);
+  --mochi-shadow-fab: 0 12px 28px rgba(242, 139, 168, 0.42);
+}
+
+[data-theme='dark'] {
+  --mochi-bg: #1B1624;
+  --mochi-bg-subtle: #231D2E;
+  --mochi-surface: #272034;
+  --mochi-surface-soft: #2E263D;
+  --mochi-glass: rgba(39, 32, 52, 0.86);
+  --mochi-text: #F7EFFA;
+  --mochi-text-secondary: #C5B8D6;
+  --mochi-text-muted: #9284A6;
+
+  --mochi-pink: #F59BB5;
+  --mochi-pink-soft: rgba(245, 155, 181, 0.16);
+  --mochi-lavender: #BDA4FF;
+  --mochi-lavender-soft: rgba(189, 164, 255, 0.16);
+  --mochi-mint: #6EE0B8;
+  --mochi-mint-soft: rgba(110, 224, 184, 0.15);
+  --mochi-peach: #FBC08E;
+  --mochi-peach-soft: rgba(251, 192, 142, 0.15);
+  --mochi-sky: #85D2F2;
+  --mochi-sky-soft: rgba(133, 210, 242, 0.15);
+  --mochi-warning: #F8BF5A;
+  --mochi-warning-soft: rgba(248, 191, 90, 0.16);
+  --mochi-danger: #F68696;
+  --mochi-danger-soft: rgba(246, 134, 150, 0.16);
+
+  --mochi-border: #382E49;
+  --mochi-border-hover: #524269;
+  --mochi-shadow-card: 0 8px 26px rgba(6, 3, 12, 0.34);
+  --mochi-shadow-hover: 0 14px 34px rgba(6, 3, 12, 0.48);
+  --mochi-shadow-fab: 0 12px 28px rgba(245, 155, 181, 0.3);
+}
+
+/* Premium Mochi Store Pastel Theme Packs (Light Mode overrides) */
+[data-theme='light'][data-theme-pack='matcha-latte'] {
+  --mochi-bg: #F3FAF4;
+  --mochi-bg-subtle: #E7F5E9;
+  --mochi-surface-soft: #F7FCF8;
+  --mochi-pink: #52B788;
+  --mochi-pink-soft: #E0F5EA;
+  --mochi-lavender: #74C69D;
+  --mochi-lavender-soft: #E9F7EF;
+  --mochi-border: #D9EEDD;
+  --mochi-border-hover: #B2DFC0;
+}
+
+[data-theme='light'][data-theme-pack='sakura-blossom'] {
+  --mochi-bg: #FFF4F8;
+  --mochi-bg-subtle: #FFE7F0;
+  --mochi-surface-soft: #FFF8FB;
+  --mochi-pink: #EC6A96;
+  --mochi-pink-soft: #FFE0EC;
+  --mochi-lavender: #D69ADE;
+  --mochi-lavender-soft: #F7E8FA;
+  --mochi-border: #F8D8E5;
+  --mochi-border-hover: #F2B5CE;
+}
+
+[data-theme='light'][data-theme-pack='lavender-dream'] {
+  --mochi-bg: #F6F3FF;
+  --mochi-bg-subtle: #ECE6FF;
+  --mochi-surface-soft: #FAF8FF;
+  --mochi-pink: #8B6FE8;
+  --mochi-pink-soft: #EAE3FF;
+  --mochi-lavender: #6EC3E6;
+  --mochi-lavender-soft: #E5F5FC;
+  --mochi-border: #E2D9FA;
+  --mochi-border-hover: #C8B8F5;
+}
+
+[data-theme='light'][data-theme-pack='peach-sunset'] {
+  --mochi-bg: #FFF7F0;
+  --mochi-bg-subtle: #FFECDC;
+  --mochi-surface-soft: #FFFBF7;
+  --mochi-pink: #F28F5E;
+  --mochi-pink-soft: #FFE8D9;
+  --mochi-lavender: #F7A8B8;
+  --mochi-lavender-soft: #FDE7EE;
+  --mochi-border: #F7DFCE;
+  --mochi-border-hover: #F2C2A2;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  font-family: 'Nunito', 'Quicksand', -apple-system, BlinkMacSystemFont, sans-serif;
+  background-color: var(--mochi-bg);
+  color: var(--mochi-text);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--mochi-border-hover);
+  border-radius: 999px;
+}
+
+@keyframes mochiFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes mochiBounceIn {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mochiPulseSoft {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+}
+
+.mochi-page-enter {
+  animation: mochiBounceIn 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.mochi-float {
+  animation: mochiFloat 3.4s ease-in-out infinite;
+}

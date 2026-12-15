@@ -1,0 +1,95 @@
+@use '../../styles/tokens' as *;
+
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 20px;
+
+  > * {
+    min-width: 0;
+  }
+
+  @include tablet {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.insightsCol {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.card {
+  @include card-surface;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.chatCard {
+  @include card-surface;
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 150px);
+  min-height: 520px;
+  overflow: hidden;
+}
+
+.chatHeader {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--mochi-border);
+  background: linear-gradient(135deg, var(--mochi-pink-soft) 0%, var(--mochi-lavender-soft) 100%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.quickChips {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--mochi-border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.bubble {
+  max-width: 85%;
+  padding: 13px 16px;
+  border-radius: 18px;
+  font-size: 0.94rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+
+  &.ai {
+    align-self: flex-start;
+    background: var(--mochi-surface-soft);
+    border: 1px solid var(--mochi-border);
+    border-bottom-left-radius: 6px;
+  }
+
+  &.user {
+    align-self: flex-end;
+    background: linear-gradient(135deg, #F28BA8 0%, #B396F5 100%);
+    color: #fff;
+    border-bottom-right-radius: 6px;
+  }
+}
+
+.inputRow {
+  padding: 14px 16px;
+  border-top: 1px solid var(--mochi-border);
+  display: flex;
+  gap: 10px;
+}

@@ -32,11 +32,6 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const fillDemo = () => {
-    setEmail('mochi@mochimoney.vn');
-    setPassword('Mochi@2026');
-  };
-
   return (
     <div className={styles.wrapper}>
       <div className={`${styles.card} mochi-page-enter`}>
@@ -69,14 +64,6 @@ export const LoginPage: React.FC = () => {
             {loading ? 'Đang đăng nhập...' : 'Đăng nhập'}
           </Button>
         </form>
-
-        <div className={styles.demoHint}>
-          <strong>Tài khoản mẫu (sau khi chạy seed):</strong>
-          <div>mochi@mochimoney.vn / Mochi@2026</div>
-          <Button size="small" onClick={fillDemo} sx={{ mt: 0.5, p: 0, minWidth: 0 }}>
-            Điền nhanh tài khoản mẫu
-          </Button>
-        </div>
 
         <div className={styles.footer}>
           Chưa có tài khoản? <Link to="/register">Đăng ký ngay</Link>

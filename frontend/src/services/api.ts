@@ -1,6 +1,12 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 
-export const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
+function normalizeApiBaseUrl(raw?: string): string {
+  if (!raw || !raw.trim()) return '/api';
+  const clean = raw.trim().replace(/\/+$/, '');
+  return clean.endsWith('/api') ? clean : `${clean}/api`;
+}
+
+export const API_BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_URL);
 
 export const ACCESS_TOKEN_KEY = 'mochi_access_token';
 export const REFRESH_TOKEN_KEY = 'mochi_refresh_token';

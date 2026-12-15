@@ -57,7 +57,17 @@ export function createApp() {
   // Static uploads (receipts & avatars)
   app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')));
 
-  // Health check
+  // Root & Health check
+  app.get('/', (_req, res) => {
+    res.json({
+      success: true,
+      service: 'Mochi Money API',
+      status: 'ok',
+      health: '/api/health',
+      docs: '/api-docs',
+    });
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ success: true, service: 'Mochi Money API', status: 'ok' });
   });

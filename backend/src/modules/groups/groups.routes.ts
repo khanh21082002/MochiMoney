@@ -243,12 +243,12 @@ function computeGroupBalances(
   }
 
   const debtors = memberBalances
-    .filter((b) => b.netBalance < -100)
+    .filter((b) => b.netBalance < 0)
     .map((b) => ({ ...b, rem: -b.netBalance }))
     .sort((a, b) => b.rem - a.rem);
 
   const creditors = memberBalances
-    .filter((b) => b.netBalance > 100)
+    .filter((b) => b.netBalance > 0)
     .map((b) => ({ ...b, rem: b.netBalance }))
     .sort((a, b) => b.rem - a.rem);
 
@@ -261,7 +261,7 @@ function computeGroupBalances(
     const c = creditors[j];
     const transferAmt = Math.min(d.rem, c.rem);
 
-    if (transferAmt >= 100) {
+    if (transferAmt >= 1) {
       const pendingId = pendingPairMap.get(`${d.id}:${c.id}`) || null;
       suggestedTransfers.push({
         fromMemberId: d.id,
@@ -289,8 +289,8 @@ function computeGroupBalances(
 
     d.rem -= transferAmt;
     c.rem -= transferAmt;
-    if (d.rem < 100) i++;
-    if (c.rem < 100) j++;
+    if (d.rem < 1) i++;
+    if (c.rem < 1) j++;
   }
 
   return {
@@ -948,10 +948,13 @@ router.post(
       const roundedTotal = Math.round(totalAmount);
 
       if (splitMethod === 'EQUAL') {
-        const ids: string[] =
-          Array.isArray(participantIds) && participantIds.length > 0
-            ? participantIds.filter((id: string) => memberIdsSet.has(id))
-            : group.members.map((m) => m.id);
+        if (Array.isArray(participantIds) && participantIds.length === 0) {
+          throw new AppError('Vui lòng chọn ít nhất 1 thành viên để chia tiền', 400);
+        }
+        const rawIds: string[] = Array.isArray(participantIds)
+          ? participantIds.filter((id: string) => memberIdsSet.has(id))
+          : group.members.map((m) => m.id);
+        const ids = Array.from(new Set(rawIds));
 
         if (ids.length === 0) {
           throw new AppError('Vui lòng chọn ít nhất 1 thành viên để chia tiền', 400);
@@ -974,21 +977,31 @@ router.post(
         if (!Array.isArray(shares) || shares.length === 0) {
           throw new AppError('Vui lòng nhập số tiền cho từng thành viên', 400);
         }
-        let sum = 0;
+        const dedupExact = new Map<string, number>();
         for (const s of shares) {
           if (!memberIdsSet.has(s.memberId)) continue;
           const amt = Math.round(Number(s.amount || 0));
           if (amt <= 0) continue;
+          dedupExact.set(s.memberId, (dedupExact.get(s.memberId) || 0) + amt);
+        }
+        let sum = 0;
+        for (const [memberId, amt] of dedupExact.entries()) {
           sum += amt;
           computedShares.push({
-            memberId: s.memberId,
+            memberId,
             shareAmount: amt,
             percentage: Math.round((amt / roundedTotal) * 10000) / 100,
           });
         }
-        if (Math.abs(sum - roundedTotal) > 1) {
+        if (computedShares.length === 0) {
+          throw new AppError('Vui lòng nhập số tiền lớn hơn 0 cho ít nhất 1 thành viên', 400);
+        }
+        if (sum !== roundedTotal) {
+          const diff = roundedTotal - sum;
           throw new AppError(
-            `Tổng tiền chia (${sum.toLocaleString('vi-VN')}đ) chưa khớp tổng hóa đơn (${roundedTotal.toLocaleString('vi-VN')}đ)`,
+            `Tổng tiền chia (${sum.toLocaleString('vi-VN')}đ) chưa khớp tổng hóa đơn (${roundedTotal.toLocaleString('vi-VN')}đ, ${
+              diff > 0 ? `còn thiếu ${diff.toLocaleString('vi-VN')}đ` : `dư ${Math.abs(diff).toLocaleString('vi-VN')}đ`
+            })`,
             400
           );
         }
@@ -996,25 +1009,40 @@ router.post(
         if (!Array.isArray(shares) || shares.length === 0) {
           throw new AppError('Vui lòng nhập phần trăm chia cho từng thành viên', 400);
         }
-        let pctSum = 0;
-        const validItems = shares.filter(
-          (s: { memberId: string; percentage?: number }) =>
-            memberIdsSet.has(s.memberId) && Number(s.percentage || 0) > 0
-        );
-        for (const s of validItems) pctSum += Number(s.percentage || 0);
-        if (Math.abs(pctSum - 100) > 0.1) {
-          throw new AppError(`Tổng phần trăm phải bằng 100% (hiện tại: ${pctSum}%)`, 400);
+        const dedupPct = new Map<string, number>();
+        for (const s of shares) {
+          if (!memberIdsSet.has(s.memberId)) continue;
+          const pct = Number(s.percentage || 0);
+          if (pct <= 0) continue;
+          dedupPct.set(s.memberId, (dedupPct.get(s.memberId) || 0) + pct);
+        }
+        const validItems = Array.from(dedupPct.entries()).map(([memberId, percentage]) => ({
+          memberId,
+          percentage,
+        }));
+        if (validItems.length === 0) {
+          throw new AppError('Vui lòng nhập phần trăm lớn hơn 0 cho ít nhất 1 thành viên', 400);
+        }
+        const pctSum = validItems.reduce((acc, s) => acc + s.percentage, 0);
+        if (Math.abs(pctSum - 100) > 0.15) {
+          throw new AppError(
+            `Tổng phần trăm phải bằng 100% (hiện tại: ${Math.round(pctSum * 100) / 100}%)`,
+            400
+          );
         }
 
         let allocated = 0;
-        validItems.forEach((s: { memberId: string; percentage?: number }, idx: number) => {
-          const pct = Number(s.percentage || 0);
+        validItems.forEach((s, idx) => {
           const amt =
             idx === validItems.length - 1
               ? roundedTotal - allocated
-              : Math.round((roundedTotal * pct) / 100);
+              : Math.round((roundedTotal * s.percentage) / 100);
           allocated += amt;
-          computedShares.push({ memberId: s.memberId, shareAmount: amt, percentage: pct });
+          computedShares.push({
+            memberId: s.memberId,
+            shareAmount: amt,
+            percentage: Math.round(s.percentage * 100) / 100,
+          });
         });
       }
 
@@ -1077,7 +1105,8 @@ router.post(
         return exp;
       });
 
-      if (syncToPersonal && walletId && myShare > 0) {
+      const didSyncToPersonal = Boolean(syncToPersonal && walletId && myShare > 0);
+      if (didSyncToPersonal) {
         await evaluateBudgetAlerts(userId, txDate);
       }
 
@@ -1107,6 +1136,7 @@ router.post(
         data: {
           ...created,
           totalAmount: decimalToNumber(created.totalAmount),
+          syncedToPersonal: didSyncToPersonal,
           shares: created.shares.map((s) => ({
             ...s,
             shareAmount: decimalToNumber(s.shareAmount),
@@ -1184,6 +1214,22 @@ router.post(
         throw new AppError(
           `Chỉ ${fromMember.name} (người trả) hoặc ${toMember.name} (người nhận) mới có thể thao tác khoản thanh toán này`,
           403
+        );
+      }
+
+      // Prevent duplicate settlements while a PENDING transfer proof already exists between these 2 members
+      const existingPending = await prisma.splitSettlement.findFirst({
+        where: {
+          groupId: group.id,
+          fromMemberId,
+          toMemberId,
+          status: 'PENDING',
+        },
+      });
+      if (existingPending) {
+        throw new AppError(
+          'Đang có 1 xác nhận chuyển khoản chờ duyệt giữa 2 thành viên này. Hãy duyệt hoặc hủy yêu cầu đang chờ trước để tránh trừ nợ 2 lần!',
+          409
         );
       }
 

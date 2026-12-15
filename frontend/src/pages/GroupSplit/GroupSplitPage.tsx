@@ -106,6 +106,8 @@ interface MemberBalance {
   avatarColor: string;
   totalPaid: number;
   totalShare: number;
+  settlementsSent?: number;
+  settlementsReceived?: number;
   netBalance: number;
 }
 
@@ -178,6 +180,41 @@ const GROUP_PRESETS = [
 ];
 
 const POPULAR_BANKS = ['MB', 'VCB', 'TCB', 'ACB', 'BIDV', 'VTB', 'TPB', 'VPB', 'STB', 'OCB', 'MSB', 'VIB'];
+
+function buildEqualPercentMap(memberIds: string[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  const n = memberIds.length;
+  if (n === 0) return map;
+  const baseBps = Math.floor(10000 / n);
+  let rem = 10000 - baseBps * n;
+  memberIds.forEach((id) => {
+    const bps = baseBps + (rem > 0 ? 1 : 0);
+    if (rem > 0) rem--;
+    map[id] = (bps / 100).toFixed(2).replace(/\.00$/, '');
+  });
+  return map;
+}
+
+function buildEqualVndMap(totalAmount: number, memberIds: string[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  const n = memberIds.length;
+  if (n === 0) return map;
+  const total = Math.max(0, Math.round(totalAmount));
+  if (total === 0) {
+    memberIds.forEach((id) => {
+      map[id] = '';
+    });
+    return map;
+  }
+  const base = Math.floor(total / n);
+  let rem = total - base * n;
+  memberIds.forEach((id) => {
+    const amt = base + (rem > 0 ? 1 : 0);
+    if (rem > 0) rem--;
+    map[id] = String(amt);
+  });
+  return map;
+}
 
 export const GroupSplitPage: React.FC = () => {
   const { user, refreshUser, bumpDataVersion } = useAuth();
@@ -395,11 +432,7 @@ export const GroupSplitPage: React.FC = () => {
       detail.members.find((m) => m.isOwner) ||
       detail.members[0];
     const allIds = detail.members.map((m) => m.id);
-    const equalPct = allIds.length > 0 ? (100 / allIds.length).toFixed(1) : '100';
-    const customMap: Record<string, string> = {};
-    allIds.forEach((id) => {
-      customMap[id] = equalPct;
-    });
+    const customMap = buildEqualPercentMap(allIds);
     const defWallet = wallets.find((w) => w.isDefault) || wallets[0];
     const foodCat = categories.find((c) => c.name === 'Ăn uống') || categories[0];
 
@@ -518,6 +551,9 @@ export const GroupSplitPage: React.FC = () => {
       };
 
       if (expForm.splitMethod === 'EQUAL') {
+        if (expForm.participantIds.length === 0) {
+          return showToast('Vui lòng chọn ít nhất 1 thành viên để chia tiền', 'warning');
+        }
         payload.participantIds = expForm.participantIds;
       } else if (expForm.splitMethod === 'EXACT') {
         payload.shares = detail.members.map((m) => ({
@@ -531,14 +567,15 @@ export const GroupSplitPage: React.FC = () => {
         }));
       }
 
-      await api.post(`/groups/${detail.id}/expenses`, payload);
+      const res = await api.post(`/groups/${detail.id}/expenses`, payload);
+      const didSync = Boolean(res.data.data?.syncedToPersonal);
       showToast(
-        expForm.syncToPersonal
+        didSync
           ? 'Đã chia bill nhóm và đồng bộ phần của bạn vào Giao dịch cá nhân!'
           : 'Đã thêm khoản chi nhóm và tự động tính lại số dư!'
       );
       setExpenseModalOpen(false);
-      if (expForm.syncToPersonal) bumpDataVersion();
+      if (didSync) bumpDataVersion();
       await Promise.all([loadGroups(detail.id), loadDetail(detail.id)]);
     } catch (err) {
       showToast(getApiErrorMessage(err), 'error');
@@ -1194,15 +1231,24 @@ export const GroupSplitPage: React.FC = () => {
                                   </Button>
                                 </>
                               ) : canConfirmDirect ? (
-                                <Button
-                                  size="small"
-                                  variant="contained"
-                                  color="success"
-                                  startIcon={<CheckCircle2 size={15} />}
-                                  onClick={() => openProofModal(transferWithPerms)}
-                                >
-                                  Xác nhận đã nhận
-                                </Button>
+                                t.hasPendingProof ? (
+                                  <Chip
+                                    icon={<Clock size={13} />}
+                                    label="Hãy duyệt ảnh bill ở khung trên"
+                                    size="small"
+                                    color="warning"
+                                  />
+                                ) : (
+                                  <Button
+                                    size="small"
+                                    variant="contained"
+                                    color="success"
+                                    startIcon={<CheckCircle2 size={15} />}
+                                    onClick={() => openProofModal(transferWithPerms)}
+                                  >
+                                    Xác nhận đã nhận
+                                  </Button>
+                                )
                               ) : (
                                 <Chip
                                   icon={<Clock size={13} />}
@@ -1341,10 +1387,20 @@ export const GroupSplitPage: React.FC = () => {
                               )}
                             </div>
 
-                            <div style={{ fontSize: '0.83rem', color: 'var(--mochi-text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
+                            <div style={{ fontSize: '0.83rem', color: 'var(--mochi-text-secondary)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
                               <span>Đã ứng: {formatCurrency(m.totalPaid, currency)}</span>
                               <span>Phần chia: {formatCurrency(m.totalShare, currency)}</span>
                             </div>
+                            {((m.settlementsSent ?? 0) > 0 || (m.settlementsReceived ?? 0) > 0) && (
+                              <div style={{ fontSize: '0.78rem', color: 'var(--mochi-text-muted)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
+                                {(m.settlementsSent ?? 0) > 0 && (
+                                  <span>Đã trả nợ: {formatCurrency(m.settlementsSent ?? 0, currency)}</span>
+                                )}
+                                {(m.settlementsReceived ?? 0) > 0 && (
+                                  <span>Đã nhận lại: {formatCurrency(m.settlementsReceived ?? 0, currency)}</span>
+                                )}
+                              </div>
+                            )}
                             <div
                               style={{
                                 fontWeight: 800,
@@ -1786,7 +1842,17 @@ export const GroupSplitPage: React.FC = () => {
                 exclusive
                 fullWidth
                 size="small"
-                onChange={(_, v) => v && setExpForm({ ...expForm, splitMethod: v })}
+                onChange={(_, v) => {
+                  if (!v || !detail) return;
+                  const ids = detail.members.map((m) => m.id);
+                  const nextCustom =
+                    v === 'EXACT'
+                      ? buildEqualVndMap(Number(expForm.totalAmount || 0), ids)
+                      : v === 'PERCENT'
+                      ? buildEqualPercentMap(ids)
+                      : expForm.customValues;
+                  setExpForm({ ...expForm, splitMethod: v, customValues: nextCustom });
+                }}
               >
                 <ToggleButton value="EQUAL">Chia đều</ToggleButton>
                 <ToggleButton value="EXACT">Theo số tiền</ToggleButton>
@@ -1820,27 +1886,93 @@ export const GroupSplitPage: React.FC = () => {
               </div>
             )}
 
-            {(expForm.splitMethod === 'EXACT' || expForm.splitMethod === 'PERCENT') && detail && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {detail.members.map((m) => (
-                  <div key={m.id} style={{ display: 'grid', gridTemplateColumns: '1fr 160px', gap: 10, alignItems: 'center' }}>
-                    <strong>{m.name}</strong>
-                    <TextField
+            {(expForm.splitMethod === 'EXACT' || expForm.splitMethod === 'PERCENT') && detail && (() => {
+              const totalNum = Math.round(Number(expForm.totalAmount || 0));
+              const ids = detail.members.map((m) => m.id);
+              const enteredSum = detail.members.reduce(
+                (acc, m) => acc + (Number(expForm.customValues[m.id] || 0) || 0),
+                0
+              );
+              const isExact = expForm.splitMethod === 'EXACT';
+              const target = isExact ? totalNum : 100;
+              const diff = Math.round((target - enteredSum) * 100) / 100;
+              const isMatched = isExact ? Math.abs(diff) === 0 && totalNum > 0 : Math.abs(diff) <= 0.1;
+
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: 8,
+                      padding: '8px 12px',
+                      borderRadius: 12,
+                      background: isMatched ? 'rgba(72, 199, 155, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+                      fontSize: '0.82rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    <span>
+                      {isExact
+                        ? `Đã chia: ${formatCurrency(Math.round(enteredSum), currency)} / ${formatCurrency(totalNum, currency)}`
+                        : `Tổng phần trăm: ${Math.round(enteredSum * 100) / 100}% / 100%`}
+                      {!isMatched && target > 0 && (
+                        <span style={{ color: 'var(--mochi-danger)', marginLeft: 6 }}>
+                          ({diff > 0
+                            ? `thiếu ${isExact ? formatCurrency(Math.round(diff), currency) : `${diff}%`}`
+                            : `dư ${isExact ? formatCurrency(Math.round(Math.abs(diff)), currency) : `${Math.abs(diff)}%`}`})
+                        </span>
+                      )}
+                    </span>
+                    <Button
                       size="small"
-                      type="number"
-                      label={expForm.splitMethod === 'EXACT' ? 'Số tiền (VND)' : 'Phần trăm (%)'}
-                      value={expForm.customValues[m.id] ?? ''}
-                      onChange={(e) =>
+                      variant="outlined"
+                      onClick={() =>
                         setExpForm({
                           ...expForm,
-                          customValues: { ...expForm.customValues, [m.id]: e.target.value },
+                          customValues: isExact ? buildEqualVndMap(totalNum, ids) : buildEqualPercentMap(ids),
                         })
                       }
-                    />
+                    >
+                      Chia đều tự động
+                    </Button>
                   </div>
-                ))}
-              </div>
-            )}
+
+                  {detail.members.map((m) => {
+                    const rawVal = Number(expForm.customValues[m.id] || 0);
+                    const pctVndPreview =
+                      !isExact && totalNum > 0 && rawVal > 0 ? Math.round((totalNum * rawVal) / 100) : 0;
+                    return (
+                      <div key={m.id} style={{ display: 'grid', gridTemplateColumns: '1fr 165px', gap: 10, alignItems: 'center' }}>
+                        <div>
+                          <strong>{m.name}</strong>
+                          {!isExact && pctVndPreview > 0 && (
+                            <div style={{ fontSize: '0.75rem', color: 'var(--mochi-text-muted)' }}>
+                              ≈ {formatCurrency(pctVndPreview, currency)}
+                            </div>
+                          )}
+                        </div>
+                        <TextField
+                          size="small"
+                          type="number"
+                          inputProps={{ min: 0, step: isExact ? 1000 : 0.1 }}
+                          label={isExact ? 'Số tiền (VND)' : 'Phần trăm (%)'}
+                          value={expForm.customValues[m.id] ?? ''}
+                          onChange={(e) =>
+                            setExpForm({
+                              ...expForm,
+                              customValues: { ...expForm.customValues, [m.id]: e.target.value },
+                            })
+                          }
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
 
             <FormControlLabel
               control={

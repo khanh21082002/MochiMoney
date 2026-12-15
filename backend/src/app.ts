@@ -40,7 +40,7 @@ export function createApp() {
   );
   app.use(
     cors({
-      origin: env.frontendUrl.split(',').map((s) => s.trim()),
+      origin: env.frontendUrl.split(',').map((s) => s.trim().replace(/\/+$/, '')),
       credentials: true,
     })
   );

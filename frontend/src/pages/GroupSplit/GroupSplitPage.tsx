@@ -1095,13 +1095,36 @@ export const GroupSplitPage: React.FC = () => {
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                       {detail.suggestedTransfers.map((t, idx) => {
+                        const isPayer =
+                          t.isPayer ??
+                          Boolean(
+                            (t.fromLinkedUserId && t.fromLinkedUserId === user?.id) ||
+                              (detail.currentUserMemberId && t.fromMemberId === detail.currentUserMemberId)
+                          );
+                        const isReceiver =
+                          t.isReceiver ??
+                          Boolean(
+                            (t.toLinkedUserId && t.toLinkedUserId === user?.id) ||
+                              (detail.currentUserMemberId && t.toMemberId === detail.currentUserMemberId)
+                          );
+                        const canConfirmDirect =
+                          t.canConfirmDirect ??
+                          Boolean(isReceiver || (!t.fromLinkedUserId && !t.toLinkedUserId && detail.isGroupOwner));
+                        const transferWithPerms: SuggestedTransfer = {
+                          ...t,
+                          isPayer,
+                          isReceiver,
+                          canPay: isPayer,
+                          canConfirmDirect,
+                          canAct: isPayer || canConfirmDirect,
+                        };
                         const isReceiverAppUser = Boolean(t.toLinkedUserId && t.toLinkedUserId !== user?.id);
                         return (
                           <div
                             key={`${t.fromMemberId}-${t.toMemberId}-${idx}`}
                             className={styles.transferRow}
                             style={
-                              t.isPayer
+                              isPayer
                                 ? { borderColor: 'var(--mochi-pink)', background: 'var(--mochi-pink-soft)' }
                                 : undefined
                             }
@@ -1116,10 +1139,10 @@ export const GroupSplitPage: React.FC = () => {
                                 size="small"
                                 sx={{ fontWeight: 800 }}
                               />
-                              {t.isPayer && (
+                              {isPayer && (
                                 <Chip label="Khoản bạn cần trả" size="small" color="secondary" variant="outlined" />
                               )}
-                              {t.isReceiver && (
+                              {isReceiver && (
                                 <Chip label="Bạn sẽ nhận" size="small" color="success" variant="outlined" />
                               )}
                               {t.hasPendingProof && (
@@ -1133,13 +1156,13 @@ export const GroupSplitPage: React.FC = () => {
                             </div>
 
                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                              {t.isPayer ? (
+                              {isPayer ? (
                                 <>
                                   <Button
                                     size="small"
                                     variant="outlined"
                                     startIcon={<QrCode size={15} />}
-                                    onClick={() => setQrTransfer(t)}
+                                    onClick={() => setQrTransfer(transferWithPerms)}
                                   >
                                     VietQR
                                   </Button>
@@ -1149,22 +1172,22 @@ export const GroupSplitPage: React.FC = () => {
                                     color={isReceiverAppUser ? 'primary' : 'success'}
                                     startIcon={<ImagePlus size={15} />}
                                     disabled={Boolean(t.hasPendingProof)}
-                                    onClick={() => openProofModal(t)}
+                                    onClick={() => openProofModal(transferWithPerms)}
                                   >
                                     {t.hasPendingProof
                                       ? 'Đã gửi bill'
                                       : isReceiverAppUser
-                                      ? 'Gửi ảnh đã CK'
-                                      : 'Tôi đã trả'}
+                                      ? 'Thanh toán / Gửi ảnh CK'
+                                      : 'Thanh toán ngay'}
                                   </Button>
                                 </>
-                              ) : t.canConfirmDirect ? (
+                              ) : canConfirmDirect ? (
                                 <Button
                                   size="small"
                                   variant="contained"
                                   color="success"
                                   startIcon={<CheckCircle2 size={15} />}
-                                  onClick={() => openProofModal(t)}
+                                  onClick={() => openProofModal(transferWithPerms)}
                                 >
                                   Xác nhận đã nhận
                                 </Button>

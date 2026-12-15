@@ -122,9 +122,11 @@ interface MemberBalance {
 interface SuggestedTransfer {
   fromMemberId: string;
   fromName: string;
+  fromIsOwner: boolean;
   fromLinkedUserId: string | null;
   toMemberId: string;
   toName: string;
+  toIsOwner: boolean;
   toLinkedUserId: string | null;
   toBankId: string | null;
   toBankAccountNo: string | null;
@@ -259,9 +261,11 @@ function computeGroupBalances(
       suggestedTransfers.push({
         fromMemberId: d.id,
         fromName: d.name,
+        fromIsOwner: d.isOwner,
         fromLinkedUserId: d.linkedUserId,
         toMemberId: c.id,
         toName: c.name,
+        toIsOwner: c.isOwner,
         toLinkedUserId: c.linkedUserId,
         toBankId: c.bankId,
         toBankAccountNo: c.bankAccountNo,
@@ -518,15 +522,24 @@ router.post('/', validateBody(createGroupSchema), async (req: AuthRequest, res: 
   }
 });
 
+function effectiveMemberUserId(
+  groupOwnerId: string,
+  member: { isOwner?: boolean; linkedUserId: string | null }
+): string | null {
+  return member.linkedUserId || (member.isOwner ? groupOwnerId : null);
+}
+
 function getTransferPermissions(
   groupOwnerId: string,
   currentUserId: string,
-  fromLinkedUserId: string | null,
-  toLinkedUserId: string | null
+  fromMember: { isOwner?: boolean; linkedUserId: string | null },
+  toMember: { isOwner?: boolean; linkedUserId: string | null }
 ) {
-  const isPayer = Boolean(fromLinkedUserId && fromLinkedUserId === currentUserId);
-  const isReceiver = Boolean(toLinkedUserId && toLinkedUserId === currentUserId);
-  const isOfflineManagedByOwner = !fromLinkedUserId && !toLinkedUserId && groupOwnerId === currentUserId;
+  const fromUid = effectiveMemberUserId(groupOwnerId, fromMember);
+  const toUid = effectiveMemberUserId(groupOwnerId, toMember);
+  const isPayer = Boolean(fromUid && fromUid === currentUserId);
+  const isReceiver = Boolean(toUid && toUid === currentUserId);
+  const isOfflineManagedByOwner = !fromUid && !toUid && groupOwnerId === currentUserId;
   return {
     isPayer,
     isReceiver,
@@ -539,9 +552,10 @@ function getTransferPermissions(
 function canUserReviewSettlement(
   groupOwnerId: string,
   currentUserId: string,
-  toLinkedUserId: string | null
+  toMember: { isOwner?: boolean; linkedUserId: string | null }
 ): boolean {
-  if (toLinkedUserId) return toLinkedUserId === currentUserId;
+  const toUid = effectiveMemberUserId(groupOwnerId, toMember);
+  if (toUid) return toUid === currentUserId;
   return groupOwnerId === currentUserId;
 }
 
@@ -551,15 +565,17 @@ function canUserUndoSettlement(
   st: {
     status: SettlementStatus;
     submittedByUserId: string | null;
-    fromMember: { linkedUserId: string | null };
-    toMember: { linkedUserId: string | null };
+    fromMember: { isOwner?: boolean; linkedUserId: string | null };
+    toMember: { isOwner?: boolean; linkedUserId: string | null };
   }
 ): boolean {
+  const fromUid = effectiveMemberUserId(groupOwnerId, st.fromMember);
+  const toUid = effectiveMemberUserId(groupOwnerId, st.toMember);
   if (st.status !== 'CONFIRMED') {
-    return st.submittedByUserId === currentUserId || st.fromMember.linkedUserId === currentUserId;
+    return st.submittedByUserId === currentUserId || fromUid === currentUserId;
   }
-  if (st.toMember.linkedUserId) {
-    return st.toMember.linkedUserId === currentUserId;
+  if (toUid) {
+    return toUid === currentUserId;
   }
   return groupOwnerId === currentUserId;
 }
@@ -624,7 +640,14 @@ router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) =
         members: calc.memberBalances,
         suggestedTransfers: calc.suggestedTransfers.map((t) => ({
           ...t,
-          ...getTransferPermissions(group.userId, userId, t.fromLinkedUserId, t.toLinkedUserId),
+          fromLinkedUserId: t.fromLinkedUserId || (t.fromIsOwner ? group.userId : null),
+          toLinkedUserId: t.toLinkedUserId || (t.toIsOwner ? group.userId : null),
+          ...getTransferPermissions(
+            group.userId,
+            userId,
+            { isOwner: t.fromIsOwner, linkedUserId: t.fromLinkedUserId },
+            { isOwner: t.toIsOwner, linkedUserId: t.toLinkedUserId }
+          ),
         })),
         expenses: group.expenses.map((e) => ({
           ...e,
@@ -656,7 +679,7 @@ router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) =
           },
           canReview:
             st.status === 'PENDING' &&
-            canUserReviewSettlement(group.userId, userId, st.toMember.linkedUserId),
+            canUserReviewSettlement(group.userId, userId, st.toMember),
           canUndo: canUserUndoSettlement(group.userId, userId, st),
         })),
       },
@@ -1123,12 +1146,7 @@ router.post(
       }
 
       // Strict per-user permission: only the actual payer, actual receiver, or group owner for offline-only pairs
-      const perms = getTransferPermissions(
-        group.userId,
-        userId,
-        fromMember.linkedUserId,
-        toMember.linkedUserId
-      );
+      const perms = getTransferPermissions(group.userId, userId, fromMember, toMember);
       if (!perms.canAct) {
         throw new AppError(
           `Chỉ ${fromMember.name} (người trả) hoặc ${toMember.name} (người nhận) mới có thể thao tác khoản thanh toán này`,
@@ -1137,9 +1155,11 @@ router.post(
       }
 
       const roundedAmount = Math.round(amount);
+      const effectiveToUserId = effectiveMemberUserId(group.userId, toMember);
+      const effectiveFromUserId = effectiveMemberUserId(group.userId, fromMember);
       // If receiver is ANOTHER linked Mochi Money app user, create as PENDING so receiver inspects proof & confirms
       const needsReceiverConfirm = Boolean(
-        toMember.linkedUserId && toMember.linkedUserId !== userId
+        effectiveToUserId && effectiveToUserId !== userId
       );
 
       const settled = await prisma.splitSettlement.create({
@@ -1161,10 +1181,10 @@ router.post(
 
       await prisma.splitGroup.update({ where: { id: group.id }, data: { updatedAt: new Date() } });
 
-      if (needsReceiverConfirm && toMember.linkedUserId) {
+      if (needsReceiverConfirm && effectiveToUserId) {
         await prisma.notification.create({
           data: {
-            userId: toMember.linkedUserId,
+            userId: effectiveToUserId,
             type: 'SYSTEM',
             title: proofImageUrl
               ? `📸 ${fromMember.name} đã gửi ảnh chuyển khoản`
@@ -1179,10 +1199,10 @@ router.post(
             },
           },
         });
-      } else if (fromMember.linkedUserId && fromMember.linkedUserId !== userId) {
+      } else if (effectiveFromUserId && effectiveFromUserId !== userId) {
         await prisma.notification.create({
           data: {
-            userId: fromMember.linkedUserId,
+            userId: effectiveFromUserId,
             type: 'SYSTEM',
             title: `✅ Đã xác nhận thanh toán trong "${group.name}"`,
             message: `${toMember.name} đã xác nhận nhận ${roundedAmount.toLocaleString('vi-VN')}đ từ bạn trong nhóm "${group.name}".`,
@@ -1230,7 +1250,7 @@ router.patch(
         throw new AppError('Giao dịch này đã được xử lý trước đó rồi', 400);
       }
 
-      const canReview = canUserReviewSettlement(group.userId, userId, st.toMember.linkedUserId);
+      const canReview = canUserReviewSettlement(group.userId, userId, st.toMember);
       if (!canReview) {
         throw new AppError(`Chỉ ${st.toMember.name} (người nhận tiền) mới có quyền xác nhận hoặc từ chối bill này`, 403);
       }

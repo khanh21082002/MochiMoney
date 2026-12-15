@@ -34,6 +34,16 @@ import {
   HandCoins,
   Flame,
   Coins,
+  UserPlus,
+  UserCheck,
+  UserX,
+  Receipt,
+  Camera,
+  CheckCircle2,
+  AlertCircle,
+  AlertTriangle,
+  Trophy,
+  Repeat,
 } from 'lucide-react';
 import { MochiMascot } from '../mascot/MochiMascot';
 import { TransactionModal } from '../modals/TransactionModal';
@@ -59,6 +69,57 @@ const NAV_ITEMS = [
   { to: '/store', label: 'Mochi Store', icon: Store },
   { to: '/settings', label: 'Cài đặt', icon: Settings },
 ];
+
+function cleanNotificationTitle(title: string): string {
+  return title
+    .replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F\s]+/u, '')
+    .trim() || title;
+}
+
+function getNotificationVisual(n: NotificationItem): {
+  icon: React.ReactNode;
+  bg: string;
+  color: string;
+} {
+  const kind = typeof n.metadata?.kind === 'string' ? n.metadata.kind : '';
+  if (kind === 'GROUP_INVITE') {
+    return { icon: <UserPlus size={18} />, bg: 'rgba(155, 130, 232, 0.18)', color: '#7C5CE6' };
+  }
+  if (kind === 'GROUP_INVITE_ACCEPTED') {
+    return { icon: <UserCheck size={18} />, bg: 'rgba(72, 199, 155, 0.18)', color: '#1F9D72' };
+  }
+  if (kind === 'GROUP_INVITE_DECLINED') {
+    return { icon: <UserX size={18} />, bg: 'rgba(239, 107, 126, 0.16)', color: '#DC4C64' };
+  }
+  if (kind === 'GROUP_EXPENSE_ADDED') {
+    return { icon: <Receipt size={18} />, bg: 'rgba(242, 139, 168, 0.2)', color: '#E05A82' };
+  }
+  if (kind === 'GROUP_SETTLEMENT_PROOF') {
+    return { icon: <Camera size={18} />, bg: 'rgba(245, 158, 11, 0.18)', color: '#D97706' };
+  }
+  if (kind === 'GROUP_SETTLEMENT_CONFIRMED') {
+    return { icon: <CheckCircle2 size={18} />, bg: 'rgba(72, 199, 155, 0.2)', color: '#1F9D72' };
+  }
+  if (kind === 'GROUP_SETTLEMENT_REJECTED') {
+    return { icon: <AlertCircle size={18} />, bg: 'rgba(239, 107, 126, 0.18)', color: '#DC4C64' };
+  }
+  if (n.type === 'BUDGET_100') {
+    return { icon: <AlertCircle size={18} />, bg: 'rgba(239, 107, 126, 0.18)', color: '#DC4C64' };
+  }
+  if (n.type === 'BUDGET_80' || n.type === 'BUDGET_90') {
+    return { icon: <AlertTriangle size={18} />, bg: 'rgba(245, 158, 11, 0.18)', color: '#D97706' };
+  }
+  if (n.type === 'GOAL_COMPLETED') {
+    return { icon: <Trophy size={18} />, bg: 'rgba(245, 166, 35, 0.2)', color: '#D48806' };
+  }
+  if (n.type === 'RECURRING_EXECUTED') {
+    return { icon: <Repeat size={18} />, bg: 'rgba(116, 185, 224, 0.2)', color: '#2B85B8' };
+  }
+  if (n.type === 'AI_INSIGHT') {
+    return { icon: <Sparkles size={18} />, bg: 'rgba(155, 130, 232, 0.18)', color: '#7C5CE6' };
+  }
+  return { icon: <Bell size={18} />, bg: 'rgba(242, 139, 168, 0.18)', color: '#E05A82' };
+}
 
 export const AppLayout: React.FC = () => {
   const { user, bumpDataVersion, dataVersion } = useAuth();
@@ -112,8 +173,8 @@ export const AppLayout: React.FC = () => {
           if (freshUnread.length > 0) {
             freshUnread.forEach((n) => seenNotifIdsRef.current.add(n.id));
             const newest = freshUnread[0];
-            showToast(`${newest.title}`, 'info');
-            pushBrowserNotification(newest.title, newest.message);
+            showToast(cleanNotificationTitle(newest.title), 'info');
+            pushBrowserNotification(cleanNotificationTitle(newest.title), newest.message);
             bumpDataVersion();
             window.dispatchEvent(new CustomEvent('mochi-group-updated', { detail: { reason: 'POLL_SYNC' } }));
           }
@@ -162,8 +223,8 @@ export const AppLayout: React.FC = () => {
 
           setNotifications((prev) => [incoming, ...prev.filter((n) => n.id !== incoming.id)].slice(0, 40));
           setUnreadCount((c) => c + 1);
-          showToast(incoming.title, 'info');
-          pushBrowserNotification(incoming.title, incoming.message);
+          showToast(cleanNotificationTitle(incoming.title), 'info');
+          pushBrowserNotification(cleanNotificationTitle(incoming.title), incoming.message);
           bumpDataVersion();
         } catch {
           // ignore malformed frame
@@ -556,41 +617,54 @@ export const AppLayout: React.FC = () => {
               Chưa có thông báo mới nào
             </div>
           ) : (
-            notifications.map((n) => (
-              <div
-                key={n.id}
-                className={`${styles.notifItem} ${!n.isRead ? styles.unread : ''}`}
-                onClick={() => {
-                  if (!n.isRead) handleMarkRead(n.id);
-                  const meta = (n as unknown as { metadata?: { groupId?: string } }).metadata;
-                  if (meta?.groupId) {
-                    setNotifAnchor(null);
-                    navigate('/group-split');
-                  }
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                  <div style={{ fontWeight: 800, fontSize: '0.88rem', flex: 1 }}>{n.title}</div>
-                  <Tooltip title="Xóa thông báo">
-                    <IconButton
-                      size="small"
-                      color="error"
-                      aria-label="Xóa thông báo"
-                      onClick={(e) => handleDeleteNotification(e, n.id)}
-                      sx={{ p: 0.4, mt: -0.3 }}
-                    >
-                      <Trash2 size={15} />
-                    </IconButton>
-                  </Tooltip>
+            notifications.map((n) => {
+              const visual = getNotificationVisual(n);
+              return (
+                <div
+                  key={n.id}
+                  className={`${styles.notifItem} ${!n.isRead ? styles.unread : ''}`}
+                  onClick={() => {
+                    if (!n.isRead) handleMarkRead(n.id);
+                    const groupId = typeof n.metadata?.groupId === 'string' ? n.metadata.groupId : '';
+                    if (groupId) {
+                      setNotifAnchor(null);
+                      navigate('/group-split');
+                    }
+                  }}
+                >
+                  <div
+                    className={styles.notifIconBadge}
+                    style={{ background: visual.bg, color: visual.color }}
+                  >
+                    {visual.icon}
+                  </div>
+                  <div className={styles.notifBody}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                      <div style={{ fontWeight: 800, fontSize: '0.86rem', flex: 1, lineHeight: 1.35 }}>
+                        {cleanNotificationTitle(n.title)}
+                      </div>
+                      <Tooltip title="Xóa thông báo">
+                        <IconButton
+                          size="small"
+                          color="error"
+                          aria-label="Xóa thông báo"
+                          onClick={(e) => handleDeleteNotification(e, n.id)}
+                          sx={{ p: 0.35, mt: -0.35 }}
+                        >
+                          <Trash2 size={14} />
+                        </IconButton>
+                      </Tooltip>
+                    </div>
+                    <div style={{ fontSize: '0.81rem', color: 'var(--mochi-text-secondary)', marginTop: 3, lineHeight: 1.4 }}>
+                      {n.message}
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--mochi-text-muted)', marginTop: 5 }}>
+                      {formatDateVN(n.createdAt, 'DD/MM/YYYY HH:mm')}
+                    </div>
+                  </div>
                 </div>
-                <div style={{ fontSize: '0.82rem', color: 'var(--mochi-text-secondary)', marginTop: 4 }}>
-                  {n.message}
-                </div>
-                <div style={{ fontSize: '0.72rem', color: 'var(--mochi-text-muted)', marginTop: 6 }}>
-                  {formatDateVN(n.createdAt, 'DD/MM/YYYY HH:mm')}
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </Popover>

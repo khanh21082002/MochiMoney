@@ -89,6 +89,12 @@ enum SettlementStatus {
   REJECTED
 }
 
+enum MemberInviteStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
 enum UserRole {
   USER
   ADMIN
@@ -458,16 +464,18 @@ model SplitGroup {
 }
 
 model SplitMember {
-  id            String   @id @default(uuid())
-  groupId       String   @map("group_id")
-  linkedUserId  String?  @map("linked_user_id")
-  name          String
-  isOwner       Boolean  @default(false) @map("is_owner")
-  bankId        String?  @map("bank_id")
-  bankAccountNo String?  @map("bank_account_no")
-  avatarColor   String   @default("#C5B4E3") @map("avatar_color")
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
+  id              String             @id @default(uuid())
+  groupId         String             @map("group_id")
+  linkedUserId    String?            @map("linked_user_id")
+  inviteStatus    MemberInviteStatus @default(ACCEPTED) @map("invite_status")
+  invitedByUserId String?            @map("invited_by_user_id")
+  name            String
+  isOwner         Boolean            @default(false) @map("is_owner")
+  bankId          String?            @map("bank_id")
+  bankAccountNo   String?            @map("bank_account_no")
+  avatarColor     String             @default("#C5B4E3") @map("avatar_color")
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
 
   group           SplitGroup        @relation(fields: [groupId], references: [id], onDelete: Cascade)
   linkedUser      User?             @relation("SplitMemberLinkedUser", fields: [linkedUserId], references: [id], onDelete: SetNull)
@@ -477,7 +485,7 @@ model SplitMember {
   recvSettlements SplitSettlement[] @relation("SettlementTo")
 
   @@index([groupId])
-  @@index([linkedUserId])
+  @@index([linkedUserId, inviteStatus])
   @@map("split_members")
 }
 

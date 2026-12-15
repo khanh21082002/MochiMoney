@@ -101,6 +101,10 @@ const reviewSettlementSchema = z.object({
   reason: z.string().trim().max(240).optional(),
 });
 
+const respondInviteSchema = z.object({
+  action: z.enum(['ACCEPT', 'DECLINE']),
+});
+
 interface LinkedUserSummary {
   id: string;
   fullName: string;
@@ -305,7 +309,10 @@ function computeGroupBalances(
 function groupAccessWhere(groupId: string, userId: string) {
   return {
     id: groupId,
-    OR: [{ userId }, { members: { some: { linkedUserId: userId } } }],
+    OR: [
+      { userId },
+      { members: { some: { linkedUserId: userId, inviteStatus: 'ACCEPTED' as const } } },
+    ],
   };
 }
 
@@ -367,32 +374,55 @@ router.get('/users/search', async (req: AuthRequest, res: Response, next: NextFu
   }
 });
 
-// List all groups the user owns OR was invited into as a linked member
+// List all active groups + pending invitations awaiting the user's confirmation
 router.get('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
-    const groups = await prisma.splitGroup.findMany({
-      where: {
-        OR: [{ userId }, { members: { some: { linkedUserId: userId } } }],
-      },
-      include: {
-        members: {
-          include: {
-            linkedUser: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
-          },
-          orderBy: [{ isOwner: 'desc' }, { createdAt: 'asc' }],
+    const [groups, pendingInviteRows] = await Promise.all([
+      prisma.splitGroup.findMany({
+        where: {
+          OR: [
+            { userId },
+            { members: { some: { linkedUserId: userId, inviteStatus: 'ACCEPTED' } } },
+          ],
         },
-        expenses: { include: { shares: true } },
-        settlements: true,
-      },
-      orderBy: { updatedAt: 'desc' },
-    });
+        include: {
+          members: {
+            include: {
+              linkedUser: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
+            },
+            orderBy: [{ isOwner: 'desc' }, { createdAt: 'asc' }],
+          },
+          expenses: { include: { shares: true } },
+          settlements: true,
+        },
+        orderBy: { updatedAt: 'desc' },
+      }),
+      prisma.splitMember.findMany({
+        where: {
+          linkedUserId: userId,
+          inviteStatus: 'PENDING',
+        },
+        include: {
+          group: {
+            include: {
+              user: { select: { id: true, fullName: true, email: true } },
+              members: { where: { inviteStatus: 'ACCEPTED' }, select: { id: true } },
+              _count: { select: { expenses: true } },
+            },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
 
     let totalYouAreOwed = 0;
     let totalYouOwe = 0;
 
     const summaries = groups.map((g) => {
-      const calc = computeGroupBalances(g.name, g.members, g.expenses, g.settlements);
+      const acceptedMembers = g.members.filter((m) => m.inviteStatus === 'ACCEPTED');
+      const pendingMemberCount = g.members.filter((m) => m.inviteStatus === 'PENDING').length;
+      const calc = computeGroupBalances(g.name, acceptedMembers, g.expenses, g.settlements);
       const myMember =
         calc.memberBalances.find((m) => m.linkedUserId === userId) ||
         (g.userId === userId ? calc.memberBalances.find((m) => m.isOwner) : undefined);
@@ -409,8 +439,9 @@ router.get('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
         color: g.color,
         currency: g.currency,
         isGroupOwner: g.userId === userId,
-        memberCount: g.members.length,
-        linkedMemberCount: g.members.filter((m) => Boolean(m.linkedUserId)).length,
+        memberCount: acceptedMembers.length,
+        pendingInviteCount: pendingMemberCount,
+        linkedMemberCount: acceptedMembers.filter((m) => Boolean(m.linkedUserId)).length,
         expenseCount: g.expenses.length,
         totalSpent: calc.totalSpent,
         ownerBalance: myBalance,
@@ -423,10 +454,25 @@ router.get('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
       };
     });
 
+    const pendingInvites = pendingInviteRows.map((row) => ({
+      memberId: row.id,
+      groupId: row.group.id,
+      groupName: row.group.name,
+      groupDescription: row.group.description,
+      groupIcon: row.group.icon,
+      groupColor: row.group.color,
+      invitedByName: row.group.user.fullName,
+      invitedByEmail: row.group.user.email,
+      acceptedMemberCount: row.group.members.length,
+      expenseCount: row.group._count.expenses,
+      invitedAt: row.createdAt,
+    }));
+
     res.json({
       success: true,
       data: {
         groups: summaries,
+        pendingInvites,
         overview: {
           groupCount: summaries.length,
           totalYouAreOwed: Math.round(totalYouAreOwed),
@@ -450,6 +496,8 @@ router.post('/', validateBody(createGroupSchema), async (req: AuthRequest, res: 
       name: string;
       isOwner: boolean;
       linkedUserId: string | null;
+      inviteStatus: 'ACCEPTED' | 'PENDING';
+      invitedByUserId: string | null;
       bankId: string | null;
       bankAccountNo: string | null;
       avatarColor: string;
@@ -461,6 +509,8 @@ router.post('/', validateBody(createGroupSchema), async (req: AuthRequest, res: 
         name: `${user?.fullName || 'Tôi'} (Bạn)`,
         isOwner: true,
         linkedUserId: userId,
+        inviteStatus: 'ACCEPTED',
+        invitedByUserId: null,
         bankId: null,
         bankAccountNo: null,
         avatarColor: PASTEL_COLORS[0],
@@ -481,10 +531,13 @@ router.post('/', validateBody(createGroupSchema), async (req: AuthRequest, res: 
         }
       }
 
+      const isPendingInvite = Boolean(!m.isOwner && linkedId && linkedId !== userId);
       resolvedMembers.push({
         name: displayName,
         isOwner: Boolean(m.isOwner),
         linkedUserId: m.isOwner ? userId : linkedId,
+        inviteStatus: isPendingInvite ? 'PENDING' : 'ACCEPTED',
+        invitedByUserId: isPendingInvite ? userId : null,
         bankId: m.bankId || null,
         bankAccountNo: m.bankAccountNo || null,
         avatarColor: PASTEL_COLORS[(idx + 1) % PASTEL_COLORS.length],
@@ -514,8 +567,8 @@ router.post('/', validateBody(createGroupSchema), async (req: AuthRequest, res: 
         Array.from(invitedUserIds).map((targetId) => ({
           userId: targetId,
           type: 'SYSTEM',
-          title: `👥 Bạn được thêm vào nhóm "${created.name}"`,
-          message: `${user?.fullName || 'Một người bạn'} vừa thêm bạn vào nhóm chia bill "${created.name}". Vào mục Chia bill nhóm để xem chi tiết nhé!`,
+          title: `Lời mời tham gia nhóm "${created.name}"`,
+          message: `${user?.fullName || 'Một người bạn'} mời bạn tham gia nhóm chia bill "${created.name}". Vào mục Chia bill nhóm để đồng ý hoặc từ chối nhé!`,
           metadata: { kind: 'GROUP_INVITE', groupId: created.id },
         }))
       );
@@ -627,10 +680,22 @@ router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) =
     });
     if (!group) throw new AppError('Không tìm thấy nhóm chia bill', 404);
 
-    const calc = computeGroupBalances(group.name, group.members, group.expenses, group.settlements);
+    const acceptedMembers = group.members.filter((m) => m.inviteStatus === 'ACCEPTED');
+    const pendingInviteMembers = group.members
+      .filter((m) => m.inviteStatus === 'PENDING')
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        avatarColor: m.avatarColor,
+        linkedUserId: m.linkedUserId,
+        linkedUser: m.linkedUser || null,
+        invitedAt: m.createdAt,
+      }));
+
+    const calc = computeGroupBalances(group.name, acceptedMembers, group.expenses, group.settlements);
     const myMember =
-      group.members.find((m) => m.linkedUserId === userId) ||
-      (group.userId === userId ? group.members.find((m) => m.isOwner) : undefined);
+      acceptedMembers.find((m) => m.linkedUserId === userId) ||
+      (group.userId === userId ? acceptedMembers.find((m) => m.isOwner) : undefined);
 
     res.json({
       success: true,
@@ -647,6 +712,7 @@ router.get('/:id', async (req: AuthRequest, res: Response, next: NextFunction) =
         isSettled: calc.isSettled,
         pendingProofCount: calc.pendingProofCount,
         members: calc.memberBalances,
+        pendingInvites: pendingInviteMembers,
         suggestedTransfers: calc.suggestedTransfers.map((t) => ({
           ...t,
           fromLinkedUserId: t.fromLinkedUserId || (t.fromIsOwner ? group.userId : null),
@@ -734,6 +800,118 @@ router.delete('/:id', async (req: AuthRequest, res: Response, next: NextFunction
   }
 });
 
+// Invited user accepts or declines joining a group
+router.post(
+  '/:id/invite/respond',
+  validateBody(respondInviteSchema),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.user!.id;
+      const { action } = req.body as { action: 'ACCEPT' | 'DECLINE' };
+
+      const pendingMember = await prisma.splitMember.findFirst({
+        where: {
+          groupId: req.params.id,
+          linkedUserId: userId,
+          inviteStatus: 'PENDING',
+        },
+        include: {
+          group: {
+            include: {
+              members: {
+                where: { inviteStatus: 'ACCEPTED' },
+                select: { linkedUserId: true },
+              },
+            },
+          },
+          linkedUser: { select: { fullName: true } },
+        },
+      });
+
+      if (!pendingMember) {
+        throw new AppError('Không tìm thấy lời mời tham gia nhóm đang chờ xác nhận', 404);
+      }
+
+      const displayName = pendingMember.linkedUser?.fullName || pendingMember.name;
+      const notifyUserIds = Array.from(
+        new Set(
+          [pendingMember.group.userId, pendingMember.invitedByUserId].filter(
+            (id): id is string => Boolean(id && id !== userId)
+          )
+        )
+      );
+      const realtimeTargets = [
+        pendingMember.group.userId,
+        userId,
+        ...pendingMember.group.members.map((m) => m.linkedUserId),
+      ];
+
+      if (action === 'ACCEPT') {
+        await prisma.splitMember.update({
+          where: { id: pendingMember.id },
+          data: { inviteStatus: 'ACCEPTED' },
+        });
+
+        await prisma.splitGroup.update({
+          where: { id: pendingMember.groupId },
+          data: { updatedAt: new Date() },
+        });
+
+        if (notifyUserIds.length > 0) {
+          await createAndPushNotifications(
+            notifyUserIds.map((targetId) => ({
+              userId: targetId,
+              type: 'SYSTEM',
+              title: `${displayName} đã tham gia nhóm "${pendingMember.group.name}"`,
+              message: `${displayName} đã đồng ý lời mời và chính thức trở thành thành viên của nhóm "${pendingMember.group.name}".`,
+              metadata: { kind: 'GROUP_INVITE_ACCEPTED', groupId: pendingMember.groupId },
+            }))
+          );
+        }
+
+        pushRealtimeEventToMany(realtimeTargets, 'group_updated', {
+          groupId: pendingMember.groupId,
+          reason: 'INVITE_ACCEPTED',
+        });
+
+        return res.json({
+          success: true,
+          message: `Bạn đã tham gia nhóm "${pendingMember.group.name}"!`,
+          data: { groupId: pendingMember.groupId, status: 'ACCEPTED' },
+        });
+      }
+
+      // DECLINE: remove unaccepted pending row so list stays clean and can be re-invited later
+      await prisma.splitMember.delete({ where: { id: pendingMember.id } });
+
+      if (notifyUserIds.length > 0) {
+        await createAndPushNotifications(
+          notifyUserIds.map((targetId) => ({
+            userId: targetId,
+            type: 'SYSTEM',
+            title: `${displayName} đã từ chối lời mời vào nhóm`,
+            message: `${displayName} đã từ chối tham gia nhóm chia bill "${pendingMember.group.name}".`,
+            metadata: { kind: 'GROUP_INVITE_DECLINED', groupId: pendingMember.groupId },
+          }))
+        );
+      }
+
+      pushRealtimeEventToMany(realtimeTargets, 'group_updated', {
+        groupId: pendingMember.groupId,
+        reason: 'INVITE_DECLINED',
+      });
+
+      res.json({
+        success: true,
+        message: `Đã từ chối lời mời tham gia nhóm "${pendingMember.group.name}"`,
+        data: { groupId: pendingMember.groupId, status: 'DECLINED' },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 router.post('/:id/members', validateBody(memberSchema), async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
@@ -745,8 +923,14 @@ router.post('/:id/members', validateBody(memberSchema), async (req: AuthRequest,
 
     const appUser = await resolveAppUser(req.body.linkedUserId, req.body.linkedUserEmail);
     if (appUser) {
-      if (group.members.some((m) => m.linkedUserId === appUser.id)) {
-        throw new AppError(`${appUser.fullName} đã là thành viên trong nhóm này rồi`, 409);
+      const existingMember = group.members.find((m) => m.linkedUserId === appUser.id);
+      if (existingMember) {
+        throw new AppError(
+          existingMember.inviteStatus === 'PENDING'
+            ? `Đã gửi lời mời cho ${appUser.fullName} rồi, đang chờ bạn ấy đồng ý`
+            : `${appUser.fullName} đã là thành viên trong nhóm này rồi`,
+          409
+        );
       }
     }
 
@@ -755,10 +939,13 @@ router.post('/:id/members', validateBody(memberSchema), async (req: AuthRequest,
       throw new AppError('Vui lòng nhập tên thành viên hoặc chọn người dùng Mochi Money', 400);
     }
 
+    const isPendingInvite = Boolean(appUser && appUser.id !== userId);
     const member = await prisma.splitMember.create({
       data: {
         groupId: group.id,
         linkedUserId: appUser?.id || null,
+        inviteStatus: isPendingInvite ? 'PENDING' : 'ACCEPTED',
+        invitedByUserId: isPendingInvite ? userId : null,
         name: memberName,
         bankId: req.body.bankId || null,
         bankAccountNo: req.body.bankAccountNo || null,
@@ -775,8 +962,8 @@ router.post('/:id/members', validateBody(memberSchema), async (req: AuthRequest,
       await createAndPushNotification({
         userId: appUser.id,
         type: 'SYSTEM',
-        title: `👥 Bạn được thêm vào nhóm "${group.name}"`,
-        message: `${inviter?.fullName || 'Một người bạn'} đã thêm bạn vào nhóm chia bill "${group.name}". Bạn có thể xem chi tiết hóa đơn và gửi ảnh chuyển khoản ngay trong app!`,
+        title: `Lời mời tham gia nhóm "${group.name}"`,
+        message: `${inviter?.fullName || 'Một người bạn'} mời bạn tham gia nhóm chia bill "${group.name}". Mở Chia bill nhóm để đồng ý hoặc từ chối nhé!`,
         metadata: { kind: 'GROUP_INVITE', groupId: group.id },
       });
     }
@@ -858,7 +1045,7 @@ router.put(
         await createAndPushNotification({
           userId: newlyLinkedUser.id,
           type: 'SYSTEM',
-          title: `👥 Bạn được liên kết vào nhóm "${group.name}"`,
+          title: `Bạn được liên kết vào nhóm "${group.name}"`,
           message: `${inviter?.fullName || 'Trưởng nhóm'} đã liên kết tài khoản của bạn vào nhóm chia bill "${group.name}".`,
           metadata: { kind: 'GROUP_INVITE', groupId: group.id },
         });
@@ -907,6 +1094,12 @@ router.delete('/:id/members/:memberId', async (req: AuthRequest, res: Response, 
     }
 
     await prisma.splitMember.delete({ where: { id: member.id } });
+    if (member.linkedUserId) {
+      pushRealtimeEventToMany([group.userId, member.linkedUserId], 'group_updated', {
+        groupId: group.id,
+        reason: 'MEMBER_REMOVED',
+      });
+    }
     res.json({ success: true, message: 'Đã xóa thành viên khỏi nhóm' });
   } catch (err) {
     next(err);
@@ -939,9 +1132,10 @@ router.post(
         categoryId,
       } = req.body;
 
-      const memberIdsSet = new Set(group.members.map((m) => m.id));
+      const activeMembers = group.members.filter((m) => m.inviteStatus === 'ACCEPTED');
+      const memberIdsSet = new Set(activeMembers.map((m) => m.id));
       if (!memberIdsSet.has(paidByMemberId)) {
-        throw new AppError('Người trả tiền không thuộc nhóm này', 400);
+        throw new AppError('Người trả tiền không thuộc danh sách thành viên đã tham gia nhóm', 400);
       }
 
       const computedShares: Array<{ memberId: string; shareAmount: number; percentage: number | null }> = [];
@@ -953,7 +1147,7 @@ router.post(
         }
         const rawIds: string[] = Array.isArray(participantIds)
           ? participantIds.filter((id: string) => memberIdsSet.has(id))
-          : group.members.map((m) => m.id);
+          : activeMembers.map((m) => m.id);
         const ids = Array.from(new Set(rawIds));
 
         if (ids.length === 0) {
@@ -1116,7 +1310,7 @@ router.post(
         .map((s) => ({
           userId: s.member.linkedUserId!,
           type: 'SYSTEM' as const,
-          title: `🧾 Hóa đơn mới trong nhóm "${group.name}"`,
+          title: `Hóa đơn mới trong nhóm "${group.name}"`,
           message: `${created.paidBy.name} vừa thêm "${title}" (${roundedTotal.toLocaleString('vi-VN')}đ). Phần chia của bạn là ${decimalToNumber(s.shareAmount).toLocaleString('vi-VN')}đ.`,
           metadata: { kind: 'GROUP_EXPENSE_ADDED', groupId: group.id, expenseId: created.id },
         }));
@@ -1265,8 +1459,8 @@ router.post(
           userId: effectiveToUserId,
           type: 'SYSTEM',
           title: proofImageUrl
-            ? `📸 ${fromMember.name} đã gửi ảnh chuyển khoản`
-            : `💸 ${fromMember.name} báo đã chuyển khoản`,
+            ? `${fromMember.name} đã gửi ảnh chuyển khoản`
+            : `${fromMember.name} báo đã chuyển khoản`,
           message: `${fromMember.name} vừa gửi xác nhận đã chuyển ${roundedAmount.toLocaleString('vi-VN')}đ cho bạn trong nhóm "${group.name}"${
             proofImageUrl ? ' kèm ảnh chụp bill' : ''
           }. Mở Chia bill nhóm để kiểm tra và xác nhận nhé!`,
@@ -1280,7 +1474,7 @@ router.post(
         await createAndPushNotification({
           userId: effectiveFromUserId,
           type: 'SYSTEM',
-          title: `✅ Đã xác nhận thanh toán trong "${group.name}"`,
+          title: `Đã xác nhận thanh toán trong "${group.name}"`,
           message: `${toMember.name} đã xác nhận nhận ${roundedAmount.toLocaleString('vi-VN')}đ từ bạn trong nhóm "${group.name}".`,
           metadata: {
             kind: 'GROUP_SETTLEMENT_CONFIRMED',
@@ -1368,8 +1562,8 @@ router.patch(
           type: 'SYSTEM',
           title:
             action === 'CONFIRM'
-              ? `✅ ${st.toMember.name} đã xác nhận nhận tiền`
-              : `⚠️ ${st.toMember.name} chưa xác nhận chuyển khoản`,
+              ? `${st.toMember.name} đã xác nhận nhận tiền`
+              : `${st.toMember.name} chưa xác nhận chuyển khoản`,
           message:
             action === 'CONFIRM'
               ? `${st.toMember.name} đã xác nhận nhận đủ ${amtStr}đ trong nhóm "${group.name}". Số dư đã được cập nhật!`

@@ -267,9 +267,33 @@
   background: var(--mochi-bg-subtle);
   border: 1px solid var(--mochi-border);
   cursor: pointer;
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  transition: transform $transition-fast, border-color $transition-fast;
+
+  &:hover {
+    border-color: var(--mochi-border-hover);
+  }
 
   &.unread {
     background: var(--mochi-pink-soft);
     border-color: var(--mochi-pink);
   }
+}
+
+.notifIconBadge {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.notifBody {
+  flex: 1;
+  min-width: 0;
 }

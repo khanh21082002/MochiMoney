@@ -628,9 +628,14 @@ router.post(
       const group = await prisma.splitGroup.findFirst({
         where: {
           id: groupId,
-          OR: [{ userId }, { members: { some: { linkedUserId: userId } } }],
+          OR: [{ userId }, { members: { some: { linkedUserId: userId, inviteStatus: 'ACCEPTED' } } }],
         },
-        include: { members: { orderBy: [{ isOwner: 'desc' }, { createdAt: 'asc' }] } },
+        include: {
+          members: {
+            where: { inviteStatus: 'ACCEPTED' },
+            orderBy: [{ isOwner: 'desc' }, { createdAt: 'asc' }],
+          },
+        },
       });
       if (!group) throw new AppError('Không tìm thấy nhóm chia bill', 404);
 

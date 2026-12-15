@@ -182,5 +182,6 @@ export interface NotificationItem {
   title: string;
   message: string;
   isRead: boolean;
+  metadata?: Record<string, unknown> | null;
   createdAt: string;
 }

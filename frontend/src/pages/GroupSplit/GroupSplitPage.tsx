@@ -77,6 +77,29 @@ interface AppUserCandidate {
   avatarUrl?: string | null;
 }
 
+interface PendingGroupInvite {
+  memberId: string;
+  groupId: string;
+  groupName: string;
+  groupDescription?: string | null;
+  groupIcon: string;
+  groupColor: string;
+  invitedByName: string;
+  invitedByEmail: string;
+  acceptedMemberCount: number;
+  expenseCount: number;
+  invitedAt: string;
+}
+
+interface PendingMemberInvite {
+  id: string;
+  name: string;
+  avatarColor: string;
+  linkedUserId?: string | null;
+  linkedUser?: AppUserCandidate | null;
+  invitedAt: string;
+}
+
 interface GroupSummary {
   id: string;
   name: string;
@@ -85,6 +108,7 @@ interface GroupSummary {
   color: string;
   isGroupOwner: boolean;
   memberCount: number;
+  pendingInviteCount?: number;
   linkedMemberCount?: number;
   expenseCount: number;
   totalSpent: number;
@@ -158,6 +182,7 @@ interface GroupDetail {
   isSettled: boolean;
   pendingProofCount?: number;
   members: MemberBalance[];
+  pendingInvites?: PendingMemberInvite[];
   suggestedTransfers: SuggestedTransfer[];
   expenses: Array<{
     id: string;
@@ -226,6 +251,8 @@ export const GroupSplitPage: React.FC = () => {
   const aiMonthlyLimit = user?.usage?.aiMonthlyLimit;
 
   const [groups, setGroups] = useState<GroupSummary[]>([]);
+  const [pendingInvites, setPendingInvites] = useState<PendingGroupInvite[]>([]);
+  const [respondingInviteGroupId, setRespondingInviteGroupId] = useState<string | null>(null);
   const [overview, setOverview] = useState({ groupCount: 0, totalYouAreOwed: 0, totalYouOwe: 0 });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<GroupDetail | null>(null);
@@ -315,6 +342,7 @@ export const GroupSplitPage: React.FC = () => {
       ]);
       const list: GroupSummary[] = gRes.data.data.groups || [];
       setGroups(list);
+      setPendingInvites(gRes.data.data.pendingInvites || []);
       setOverview(gRes.data.data.overview);
       setWallets(wRes.data.data.wallets || []);
       setCategories(cRes.data.data || []);
@@ -736,12 +764,42 @@ export const GroupSplitPage: React.FC = () => {
         await api.post(`/groups/${detail.id}/members`, payload);
         showToast(
           payload.linkedUserId || payload.linkedUserEmail
-            ? 'Đã thêm bạn cùng dùng Mochi Money vào nhóm & gửi thông báo!'
+            ? 'Đã gửi lời mời tham gia nhóm! Bạn ấy cần bấm Đồng ý để chính thức vào nhóm.'
             : `Đã thêm "${memberForm.name.trim()}" vào nhóm!`
         );
       }
       setMemberModalOpen(false);
       await Promise.all([loadGroups(detail.id), loadDetail(detail.id)]);
+    } catch (err) {
+      showToast(getApiErrorMessage(err), 'error');
+    }
+  };
+
+  const handleRespondInvite = async (groupId: string, action: 'ACCEPT' | 'DECLINE') => {
+    setRespondingInviteGroupId(groupId);
+    try {
+      const res = await api.post(`/groups/${groupId}/invite/respond`, { action });
+      if (action === 'ACCEPT') {
+        confetti({ particleCount: 70, spread: 60, origin: { y: 0.65 } });
+        showToast(res.data.message || 'Bạn đã đồng ý tham gia nhóm chia bill!');
+        await loadGroups(groupId);
+      } else {
+        showToast(res.data.message || 'Đã từ chối lời mời tham gia nhóm', 'info');
+        await loadGroups();
+      }
+    } catch (err) {
+      showToast(getApiErrorMessage(err), 'error');
+    } finally {
+      setRespondingInviteGroupId(null);
+    }
+  };
+
+  const handleCancelPendingInvite = async (memberId: string, name: string) => {
+    if (!detail) return;
+    try {
+      await api.delete(`/groups/${detail.id}/members/${memberId}`);
+      showToast(`Đã hủy lời mời gửi cho ${name}`);
+      await Promise.all([loadGroups(detail.id, true), loadDetail(detail.id, true)]);
     } catch (err) {
       showToast(getApiErrorMessage(err), 'error');
     }
@@ -845,6 +903,74 @@ export const GroupSplitPage: React.FC = () => {
           tintColor="var(--mochi-danger)"
         />
       </div>
+
+      {/* Pending Group Invitations for Current User */}
+      {pendingInvites.length > 0 && (
+        <div className={styles.pendingCard}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <strong style={{ fontSize: '1.02rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <UserPlus size={18} color="#7C5CE6" />
+              Lời mời tham gia nhóm đang chờ bạn xác nhận ({pendingInvites.length})
+            </strong>
+            <Chip label="Bạn cần đồng ý trước khi vào nhóm" size="small" color="secondary" variant="outlined" />
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {pendingInvites.map((inv) => (
+              <div key={inv.memberId} className={styles.proofRow}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 220 }}>
+                  <div
+                    style={{
+                      width: 42,
+                      height: 42,
+                      borderRadius: 13,
+                      background: `${inv.groupColor}33`,
+                      color: inv.groupColor,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <CategoryIcon name={inv.groupIcon} size={20} />
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <strong style={{ display: 'block', fontSize: '0.98rem' }}>{inv.groupName}</strong>
+                    <div style={{ fontSize: '0.82rem', color: 'var(--mochi-text-secondary)', marginTop: 2 }}>
+                      <strong>{inv.invitedByName}</strong> mời bạn tham gia • {inv.acceptedMemberCount} thành viên •{' '}
+                      {inv.expenseCount} khoản chi
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--mochi-text-muted)', marginTop: 2 }}>
+                      Gửi lúc {formatDateVN(inv.invitedAt, 'DD/MM/YYYY HH:mm')}
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    color="success"
+                    disabled={respondingInviteGroupId === inv.groupId}
+                    startIcon={<Check size={15} />}
+                    onClick={() => handleRespondInvite(inv.groupId, 'ACCEPT')}
+                  >
+                    Đồng ý vào nhóm
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="error"
+                    disabled={respondingInviteGroupId === inv.groupId}
+                    startIcon={<XCircle size={15} />}
+                    onClick={() => handleRespondInvite(inv.groupId, 'DECLINE')}
+                  >
+                    Từ chối
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <LoadingState cards={3} />
@@ -1338,90 +1464,148 @@ export const GroupSplitPage: React.FC = () => {
 
                   {/* TAB 1: Members */}
                   {detailTab === 1 && (
-                    <div className={styles.memberGrid}>
-                      {detail.members.map((m) => {
-                        const isMe = m.id === detail.currentUserMemberId;
-                        const canEditMember = detail.isGroupOwner || isMe;
-                        return (
-                          <div key={m.id} className={styles.memberCard}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                                <Avatar
-                                  src={resolveAssetUrl(m.linkedUser?.avatarUrl)}
-                                  sx={{ width: 36, height: 36, bgcolor: m.avatarColor, fontWeight: 800, fontSize: '0.88rem' }}
-                                >
-                                  {m.name[0]?.toUpperCase()}
-                                </Avatar>
-                                <div style={{ minWidth: 0 }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                    <strong>{m.name}</strong>
-                                    {m.linkedUser && (
-                                      <Chip
-                                        icon={<Smartphone size={11} />}
-                                        label="Dùng app"
-                                        size="small"
-                                        color="success"
-                                        variant="outlined"
-                                        sx={{ height: 20, fontSize: '0.7rem' }}
-                                      />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                      <div className={styles.memberGrid}>
+                        {detail.members.map((m) => {
+                          const isMe = m.id === detail.currentUserMemberId;
+                          const canEditMember = detail.isGroupOwner || isMe;
+                          return (
+                            <div key={m.id} className={styles.memberCard}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                                  <Avatar
+                                    src={resolveAssetUrl(m.linkedUser?.avatarUrl)}
+                                    sx={{ width: 36, height: 36, bgcolor: m.avatarColor, fontWeight: 800, fontSize: '0.88rem' }}
+                                  >
+                                    {m.name[0]?.toUpperCase()}
+                                  </Avatar>
+                                  <div style={{ minWidth: 0 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                      <strong>{m.name}</strong>
+                                      {m.linkedUser && (
+                                        <Chip
+                                          icon={<Smartphone size={11} />}
+                                          label="Dùng app"
+                                          size="small"
+                                          color="success"
+                                          variant="outlined"
+                                          sx={{ height: 20, fontSize: '0.7rem' }}
+                                        />
+                                      )}
+                                    </div>
+                                    {m.linkedUser?.email && (
+                                      <div style={{ fontSize: '0.74rem', color: 'var(--mochi-text-muted)', wordBreak: 'break-all' }}>
+                                        {m.linkedUser.email}
+                                      </div>
+                                    )}
+                                    {m.bankId && m.bankAccountNo && (
+                                      <div style={{ fontSize: '0.75rem', color: 'var(--mochi-text-secondary)', marginTop: 2 }}>
+                                        {m.bankId} • {m.bankAccountNo}
+                                      </div>
                                     )}
                                   </div>
-                                  {m.linkedUser?.email && (
-                                    <div style={{ fontSize: '0.74rem', color: 'var(--mochi-text-muted)', wordBreak: 'break-all' }}>
-                                      {m.linkedUser.email}
-                                    </div>
+                                </div>
+                                {canEditMember && (
+                                  <Tooltip title="Sửa thông tin / Liên kết app / VietQR">
+                                    <IconButton size="small" onClick={() => openMemberModal(m)}>
+                                      <Edit2 size={15} />
+                                    </IconButton>
+                                  </Tooltip>
+                                )}
+                              </div>
+
+                              <div style={{ fontSize: '0.83rem', color: 'var(--mochi-text-secondary)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
+                                <span>Đã ứng: {formatCurrency(m.totalPaid, currency)}</span>
+                                <span>Phần chia: {formatCurrency(m.totalShare, currency)}</span>
+                              </div>
+                              {((m.settlementsSent ?? 0) > 0 || (m.settlementsReceived ?? 0) > 0) && (
+                                <div style={{ fontSize: '0.78rem', color: 'var(--mochi-text-muted)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
+                                  {(m.settlementsSent ?? 0) > 0 && (
+                                    <span>Đã trả nợ: {formatCurrency(m.settlementsSent ?? 0, currency)}</span>
                                   )}
-                                  {m.bankId && m.bankAccountNo && (
-                                    <div style={{ fontSize: '0.75rem', color: 'var(--mochi-text-secondary)', marginTop: 2 }}>
-                                      {m.bankId} • {m.bankAccountNo}
-                                    </div>
+                                  {(m.settlementsReceived ?? 0) > 0 && (
+                                    <span>Đã nhận lại: {formatCurrency(m.settlementsReceived ?? 0, currency)}</span>
                                   )}
                                 </div>
-                              </div>
-                              {canEditMember && (
-                                <Tooltip title="Sửa thông tin / Liên kết app / VietQR">
-                                  <IconButton size="small" onClick={() => openMemberModal(m)}>
-                                    <Edit2 size={15} />
-                                  </IconButton>
-                                </Tooltip>
                               )}
-                            </div>
-
-                            <div style={{ fontSize: '0.83rem', color: 'var(--mochi-text-secondary)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
-                              <span>Đã ứng: {formatCurrency(m.totalPaid, currency)}</span>
-                              <span>Phần chia: {formatCurrency(m.totalShare, currency)}</span>
-                            </div>
-                            {((m.settlementsSent ?? 0) > 0 || (m.settlementsReceived ?? 0) > 0) && (
-                              <div style={{ fontSize: '0.78rem', color: 'var(--mochi-text-muted)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
-                                {(m.settlementsSent ?? 0) > 0 && (
-                                  <span>Đã trả nợ: {formatCurrency(m.settlementsSent ?? 0, currency)}</span>
-                                )}
-                                {(m.settlementsReceived ?? 0) > 0 && (
-                                  <span>Đã nhận lại: {formatCurrency(m.settlementsReceived ?? 0, currency)}</span>
-                                )}
+                              <div
+                                style={{
+                                  fontWeight: 800,
+                                  fontSize: '0.92rem',
+                                  color:
+                                    m.netBalance > 0
+                                      ? 'var(--mochi-mint)'
+                                      : m.netBalance < 0
+                                      ? 'var(--mochi-danger)'
+                                      : 'var(--mochi-text-muted)',
+                                }}
+                              >
+                                {m.netBalance > 0
+                                  ? `Được nhận lại: +${formatCurrency(m.netBalance, currency)}`
+                                  : m.netBalance < 0
+                                  ? `Cần trả thêm: ${formatCurrency(m.netBalance, currency)}`
+                                  : 'Đã cân bằng (0đ)'}
                               </div>
-                            )}
-                            <div
-                              style={{
-                                fontWeight: 800,
-                                fontSize: '0.92rem',
-                                color:
-                                  m.netBalance > 0
-                                    ? 'var(--mochi-mint)'
-                                    : m.netBalance < 0
-                                    ? 'var(--mochi-danger)'
-                                    : 'var(--mochi-text-muted)',
-                              }}
-                            >
-                              {m.netBalance > 0
-                                ? `Được nhận lại: +${formatCurrency(m.netBalance, currency)}`
-                                : m.netBalance < 0
-                                ? `Cần trả thêm: ${formatCurrency(m.netBalance, currency)}`
-                                : 'Đã cân bằng (0đ)'}
                             </div>
+                          );
+                        })}
+                      </div>
+
+                      {detail.pendingInvites && detail.pendingInvites.length > 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <strong style={{ fontSize: '0.9rem', color: 'var(--mochi-text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <Clock size={15} color="#D97706" />
+                            Lời mời đang chờ bạn bè đồng ý ({detail.pendingInvites.length})
+                          </strong>
+                          <div className={styles.memberGrid}>
+                            {detail.pendingInvites.map((pm) => (
+                              <div
+                                key={pm.id}
+                                className={styles.memberCard}
+                                style={{ borderStyle: 'dashed', opacity: 0.9 }}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                                    <Avatar
+                                      src={resolveAssetUrl(pm.linkedUser?.avatarUrl)}
+                                      sx={{ width: 34, height: 34, bgcolor: pm.avatarColor, fontWeight: 800, fontSize: '0.86rem' }}
+                                    >
+                                      {pm.name[0]?.toUpperCase()}
+                                    </Avatar>
+                                    <div style={{ minWidth: 0 }}>
+                                      <strong>{pm.name}</strong>
+                                      {pm.linkedUser?.email && (
+                                        <div style={{ fontSize: '0.74rem', color: 'var(--mochi-text-muted)', wordBreak: 'break-all' }}>
+                                          {pm.linkedUser.email}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                  {detail.isGroupOwner && (
+                                    <Tooltip title="Hủy lời mời">
+                                      <IconButton
+                                        size="small"
+                                        color="error"
+                                        onClick={() => handleCancelPendingInvite(pm.id, pm.name)}
+                                      >
+                                        <Trash2 size={15} />
+                                      </IconButton>
+                                    </Tooltip>
+                                  )}
+                                </div>
+                                <Chip
+                                  icon={<Clock size={12} />}
+                                  label="Chờ bạn ấy đồng ý vào nhóm"
+                                  size="small"
+                                  color="warning"
+                                  variant="outlined"
+                                  sx={{ alignSelf: 'flex-start' }}
+                                />
+                              </div>
+                            ))}
                           </div>
-                        );
-                      })}
+                        </div>
+                      )}
                     </div>
                   )}
 

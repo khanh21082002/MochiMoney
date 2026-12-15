@@ -1,9 +1,31 @@
-import { Router, Response, NextFunction } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../../config/prisma';
 import { authenticate, AuthRequest } from '../../middleware/auth';
 import { AppError } from '../../utils/errors';
+import { verifyAccessToken } from '../../utils/jwt';
+import { registerSseClient } from '../../utils/realtime';
 
 const router = Router();
+
+// Real-time Server-Sent Events stream (authenticates via ?token=... or Authorization header)
+router.get('/stream', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const authHeader = req.headers.authorization;
+    const headerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    const token = queryToken || headerToken;
+
+    if (!token) {
+      throw new AppError('Vui lòng đăng nhập để kết nối thông báo thời gian thực', 401);
+    }
+
+    const payload = verifyAccessToken(token);
+    registerSseClient(payload.userId, res);
+  } catch {
+    next(new AppError('Phiên đăng nhập đã hết hạn hoặc không hợp lệ', 401));
+  }
+});
+
 router.use(authenticate);
 
 router.get('/', async (req: AuthRequest, res: Response, next: NextFunction) => {

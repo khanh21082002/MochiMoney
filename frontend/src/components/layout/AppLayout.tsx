@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Avatar,
@@ -20,6 +20,7 @@ import {
   Sparkles,
   Settings,
   Bell,
+  BellRing,
   Moon,
   Sun,
   Menu,
@@ -39,7 +40,7 @@ import { TransactionModal } from '../modals/TransactionModal';
 import { useAuth } from '../../context/AuthContext';
 import { useMochiTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
-import { api, getApiErrorMessage, resolveAssetUrl } from '../../services/api';
+import { ACCESS_TOKEN_KEY, API_BASE_URL, api, getApiErrorMessage, resolveAssetUrl } from '../../services/api';
 import { NotificationItem } from '../../types';
 import { formatDateVN } from '../../utils/format';
 import styles from './AppLayout.module.scss';
@@ -71,20 +72,172 @@ export const AppLayout: React.FC = () => {
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [browserNotifPerm, setBrowserNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? window.Notification.permission : 'unsupported'
+  );
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const initializedNotifsRef = useRef(false);
+  const sseConnectedRef = useRef(false);
 
-  const loadNotifications = useCallback(async () => {
-    try {
-      const res = await api.get('/notifications');
-      setNotifications(res.data.data.items || []);
-      setUnreadCount(res.data.data.unreadCount || 0);
-    } catch {
-      // silent
+  const pushBrowserNotification = useCallback((title: string, message: string) => {
+    if (
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      window.Notification.permission === 'granted' &&
+      document.hidden
+    ) {
+      try {
+        new window.Notification(title, {
+          body: message,
+          icon: '/icons/icon-192.png',
+        });
+      } catch {
+        // Ignore on platforms where Notification constructor is restricted
+      }
     }
   }, []);
 
+  const loadNotifications = useCallback(
+    async (announceNew = false) => {
+      try {
+        const res = await api.get('/notifications');
+        const items: NotificationItem[] = res.data.data.items || [];
+        const nextUnread: number = res.data.data.unreadCount || 0;
+
+        if (!initializedNotifsRef.current) {
+          items.forEach((n) => seenNotifIdsRef.current.add(n.id));
+          initializedNotifsRef.current = true;
+        } else if (announceNew) {
+          const freshUnread = items.filter((n) => !n.isRead && !seenNotifIdsRef.current.has(n.id));
+          if (freshUnread.length > 0) {
+            freshUnread.forEach((n) => seenNotifIdsRef.current.add(n.id));
+            const newest = freshUnread[0];
+            showToast(`${newest.title}`, 'info');
+            pushBrowserNotification(newest.title, newest.message);
+            bumpDataVersion();
+            window.dispatchEvent(new CustomEvent('mochi-group-updated', { detail: { reason: 'POLL_SYNC' } }));
+          }
+        } else {
+          items.forEach((n) => seenNotifIdsRef.current.add(n.id));
+        }
+
+        setNotifications(items);
+        setUnreadCount(nextUnread);
+      } catch {
+        // silent
+      }
+    },
+    [bumpDataVersion, pushBrowserNotification, showToast]
+  );
+
   useEffect(() => {
-    loadNotifications();
+    loadNotifications(false);
   }, [loadNotifications, dataVersion]);
+
+  // Real-time SSE stream + automatic reconnect + tab focus sync + fallback poll
+  useEffect(() => {
+    if (!user?.id) return;
+
+    let es: EventSource | null = null;
+    let reconnectTimer: number | null = null;
+    let disposed = false;
+
+    const connectSse = () => {
+      if (disposed) return;
+      const token = localStorage.getItem(ACCESS_TOKEN_KEY);
+      if (!token) return;
+
+      const streamUrl = `${API_BASE_URL}/notifications/stream?token=${encodeURIComponent(token)}`;
+      es = new EventSource(streamUrl);
+
+      es.addEventListener('connected', () => {
+        sseConnectedRef.current = true;
+      });
+
+      es.addEventListener('notification', (ev: MessageEvent) => {
+        try {
+          const incoming: NotificationItem = JSON.parse(ev.data);
+          if (!incoming?.id || seenNotifIdsRef.current.has(incoming.id)) return;
+          seenNotifIdsRef.current.add(incoming.id);
+
+          setNotifications((prev) => [incoming, ...prev.filter((n) => n.id !== incoming.id)].slice(0, 40));
+          setUnreadCount((c) => c + 1);
+          showToast(incoming.title, 'info');
+          pushBrowserNotification(incoming.title, incoming.message);
+          bumpDataVersion();
+        } catch {
+          // ignore malformed frame
+        }
+      });
+
+      es.addEventListener('group_updated', (ev: MessageEvent) => {
+        try {
+          const payload = JSON.parse(ev.data);
+          window.dispatchEvent(new CustomEvent('mochi-group-updated', { detail: payload }));
+        } catch {
+          window.dispatchEvent(new CustomEvent('mochi-group-updated'));
+        }
+      });
+
+      es.onerror = () => {
+        sseConnectedRef.current = false;
+        es?.close();
+        es = null;
+        if (disposed) return;
+        // Refresh via axios (triggers refresh token if access token expired), then reconnect SSE
+        loadNotifications(true).finally(() => {
+          if (!disposed) {
+            reconnectTimer = window.setTimeout(connectSse, 4000);
+          }
+        });
+      };
+    };
+
+    connectSse();
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        loadNotifications(true);
+        window.dispatchEvent(new CustomEvent('mochi-group-updated', { detail: { reason: 'FOCUS' } }));
+        if (!sseConnectedRef.current && !es) {
+          connectSse();
+        }
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    // Lightweight backup sync every 20s only when SSE stream is not currently connected
+    const fallbackInterval = window.setInterval(() => {
+      if (!sseConnectedRef.current && document.visibilityState === 'visible') {
+        loadNotifications(true);
+      }
+    }, 20_000);
+
+    return () => {
+      disposed = true;
+      sseConnectedRef.current = false;
+      es?.close();
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      window.clearInterval(fallbackInterval);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [user?.id, bumpDataVersion, loadNotifications, pushBrowserNotification, showToast]);
+
+  const handleEnableBrowserNotif = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    try {
+      const perm = await window.Notification.requestPermission();
+      setBrowserNotifPerm(perm);
+      if (perm === 'granted') {
+        showToast('Đã bật thông báo đẩy trên trình duyệt! Bạn sẽ nhận tin ngay cả khi thu nhỏ app.');
+      }
+    } catch {
+      // ignore
+    }
+  };
 
   const handleMarkRead = async (id: string) => {
     await api.patch(`/notifications/${id}/read`);
@@ -375,7 +528,12 @@ export const AppLayout: React.FC = () => {
         <div className={styles.notifList}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             <strong>Thông báo ({unreadCount})</strong>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+              {browserNotifPerm === 'default' && (
+                <Button size="small" startIcon={<BellRing size={14} />} onClick={handleEnableBrowserNotif}>
+                  Bật đẩy
+                </Button>
+              )}
               {unreadCount > 0 && (
                 <Button size="small" startIcon={<CheckCheck size={14} />} onClick={handleMarkAllRead}>
                   Đọc tất cả

@@ -1,5 +1,6 @@
 import { prisma } from '../config/prisma';
 import { decimalToNumber, formatVND } from './decimal';
+import { createAndPushNotification } from './realtime';
 
 export async function evaluateBudgetAlerts(userId: string, referenceDate: Date): Promise<void> {
   const month = referenceDate.getMonth() + 1;
@@ -56,36 +57,30 @@ export async function evaluateBudgetAlerts(userId: string, referenceDate: Date):
 
     if (pct >= 100 && !budget.alert100Sent && allow100) {
       updates.alert100Sent = true;
-      await prisma.notification.create({
-        data: {
-          userId,
-          type: 'BUDGET_100',
-          title: `Đã vượt ngân sách tổng (${Math.round(pct)}%)`,
-          message: `Bạn đã chi ${formatVND(totalSpent)} / ${formatVND(totalLimit)} cho ${budget.name}. Hãy cân đối chi tiêu cùng Mochi nhé!`,
-          metadata: { budgetId: budget.id, percent: Math.round(pct) },
-        },
+      await createAndPushNotification({
+        userId,
+        type: 'BUDGET_100',
+        title: `Đã vượt ngân sách tổng (${Math.round(pct)}%)`,
+        message: `Bạn đã chi ${formatVND(totalSpent)} / ${formatVND(totalLimit)} cho ${budget.name}. Hãy cân đối chi tiêu cùng Mochi nhé!`,
+        metadata: { budgetId: budget.id, percent: Math.round(pct) },
       });
     } else if (pct >= 90 && !budget.alert90Sent && allow90) {
       updates.alert90Sent = true;
-      await prisma.notification.create({
-        data: {
-          userId,
-          type: 'BUDGET_90',
-          title: `Sắp chạm trần ngân sách (${Math.round(pct)}%)`,
-          message: `Bạn đã dùng ${Math.round(pct)}% ngân sách tổng (${formatVND(totalSpent)} / ${formatVND(totalLimit)}).`,
-          metadata: { budgetId: budget.id, percent: Math.round(pct) },
-        },
+      await createAndPushNotification({
+        userId,
+        type: 'BUDGET_90',
+        title: `Sắp chạm trần ngân sách (${Math.round(pct)}%)`,
+        message: `Bạn đã dùng ${Math.round(pct)}% ngân sách tổng (${formatVND(totalSpent)} / ${formatVND(totalLimit)}).`,
+        metadata: { budgetId: budget.id, percent: Math.round(pct) },
       });
     } else if (pct >= 80 && !budget.alert80Sent && allow80) {
       updates.alert80Sent = true;
-      await prisma.notification.create({
-        data: {
-          userId,
-          type: 'BUDGET_80',
-          title: `Cảnh báo ngân sách tổng (${Math.round(pct)}%)`,
-          message: `Bạn đã dùng ${Math.round(pct)}% ngân sách ${budget.name}. Còn lại ${formatVND(Math.max(0, totalLimit - totalSpent))}.`,
-          metadata: { budgetId: budget.id, percent: Math.round(pct) },
-        },
+      await createAndPushNotification({
+        userId,
+        type: 'BUDGET_80',
+        title: `Cảnh báo ngân sách tổng (${Math.round(pct)}%)`,
+        message: `Bạn đã dùng ${Math.round(pct)}% ngân sách ${budget.name}. Còn lại ${formatVND(Math.max(0, totalLimit - totalSpent))}.`,
+        metadata: { budgetId: budget.id, percent: Math.round(pct) },
       });
     }
 
@@ -113,36 +108,30 @@ export async function evaluateBudgetAlerts(userId: string, referenceDate: Date):
 
     if (pct >= 100 && !bc.alert100Sent && allow100) {
       updates.alert100Sent = true;
-      await prisma.notification.create({
-        data: {
-          userId,
-          type: 'BUDGET_100',
-          title: `Vượt ngân sách "${bc.category.name}" (${Math.round(pct)}%)`,
-          message: `Danh mục "${bc.category.name}" đã chi ${formatVND(spent)} / hạn mức ${formatVND(limit)}.`,
-          metadata: { budgetCategoryId: bc.id, categoryId: bc.categoryId, percent: Math.round(pct) },
-        },
+      await createAndPushNotification({
+        userId,
+        type: 'BUDGET_100',
+        title: `Vượt ngân sách "${bc.category.name}" (${Math.round(pct)}%)`,
+        message: `Danh mục "${bc.category.name}" đã chi ${formatVND(spent)} / hạn mức ${formatVND(limit)}.`,
+        metadata: { budgetCategoryId: bc.id, categoryId: bc.categoryId, percent: Math.round(pct) },
       });
     } else if (pct >= 90 && !bc.alert90Sent && allow90) {
       updates.alert90Sent = true;
-      await prisma.notification.create({
-        data: {
-          userId,
-          type: 'BUDGET_90',
-          title: `Ngân sách "${bc.category.name}" đạt ${Math.round(pct)}%`,
-          message: `Bạn đã dùng ${formatVND(spent)} / ${formatVND(limit)} cho danh mục "${bc.category.name}".`,
-          metadata: { budgetCategoryId: bc.id, categoryId: bc.categoryId, percent: Math.round(pct) },
-        },
+      await createAndPushNotification({
+        userId,
+        type: 'BUDGET_90',
+        title: `Ngân sách "${bc.category.name}" đạt ${Math.round(pct)}%`,
+        message: `Bạn đã dùng ${formatVND(spent)} / ${formatVND(limit)} cho danh mục "${bc.category.name}".`,
+        metadata: { budgetCategoryId: bc.id, categoryId: bc.categoryId, percent: Math.round(pct) },
       });
     } else if (pct >= 80 && !bc.alert80Sent && allow80) {
       updates.alert80Sent = true;
-      await prisma.notification.create({
-        data: {
-          userId,
-          type: 'BUDGET_80',
-          title: `Ngân sách "${bc.category.name}" đạt ${Math.round(pct)}%`,
-          message: `Mochi nhắc nhẹ: danh mục "${bc.category.name}" đã dùng ${Math.round(pct)}% ngân sách tháng.`,
-          metadata: { budgetCategoryId: bc.id, categoryId: bc.categoryId, percent: Math.round(pct) },
-        },
+      await createAndPushNotification({
+        userId,
+        type: 'BUDGET_80',
+        title: `Ngân sách "${bc.category.name}" đạt ${Math.round(pct)}%`,
+        message: `Mochi nhắc nhẹ: danh mục "${bc.category.name}" đã dùng ${Math.round(pct)}% ngân sách tháng.`,
+        metadata: { budgetCategoryId: bc.id, categoryId: bc.categoryId, percent: Math.round(pct) },
       });
     }
 

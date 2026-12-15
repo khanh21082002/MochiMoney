@@ -267,8 +267,8 @@ export const GroupSplitPage: React.FC = () => {
   const [deletingGroupId, setDeletingGroupId] = useState<string | null>(null);
   const [deletingExpenseId, setDeletingExpenseId] = useState<string | null>(null);
 
-  const loadGroups = useCallback(async (keepSelectedId?: string | null) => {
-    setLoading(true);
+  const loadGroups = useCallback(async (keepSelectedId?: string | null, silent = false) => {
+    if (!silent) setLoading(true);
     setError('');
     try {
       const [gRes, wRes, cRes] = await Promise.all([
@@ -282,27 +282,27 @@ export const GroupSplitPage: React.FC = () => {
       setWallets(wRes.data.data.wallets || []);
       setCategories(cRes.data.data || []);
 
-      const nextId =
-        keepSelectedId && list.some((g) => g.id === keepSelectedId)
-          ? keepSelectedId
-          : list[0]?.id || null;
-      setSelectedId(nextId);
+      setSelectedId((prevSelected) => {
+        const target = keepSelectedId !== undefined ? keepSelectedId : prevSelected;
+        if (target && list.some((g) => g.id === target)) return target;
+        return list[0]?.id || null;
+      });
     } catch (err) {
-      setError(getApiErrorMessage(err));
+      if (!silent) setError(getApiErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
-  const loadDetail = useCallback(async (id: string) => {
-    setDetailLoading(true);
+  const loadDetail = useCallback(async (id: string, silent = false) => {
+    if (!silent) setDetailLoading(true);
     try {
       const res = await api.get(`/groups/${id}`);
       setDetail(res.data.data);
     } catch (err) {
-      showToast(getApiErrorMessage(err), 'error');
+      if (!silent) showToast(getApiErrorMessage(err), 'error');
     } finally {
-      setDetailLoading(false);
+      if (!silent) setDetailLoading(false);
     }
   }, [showToast]);
 
@@ -314,6 +314,18 @@ export const GroupSplitPage: React.FC = () => {
     if (selectedId) loadDetail(selectedId);
     else setDetail(null);
   }, [selectedId, loadDetail]);
+
+  // Silent real-time refresh whenever another member updates any shared group
+  useEffect(() => {
+    const onGroupUpdated = () => {
+      loadGroups(undefined, true);
+      if (selectedId) {
+        loadDetail(selectedId, true);
+      }
+    };
+    window.addEventListener('mochi-group-updated', onGroupUpdated);
+    return () => window.removeEventListener('mochi-group-updated', onGroupUpdated);
+  }, [loadGroups, loadDetail, selectedId]);
 
   useEffect(() => {
     const q = userSearchQuery.trim();

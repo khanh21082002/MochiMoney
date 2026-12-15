@@ -7,6 +7,11 @@ import { validateBody } from '../../middleware/validate';
 import { AppError } from '../../utils/errors';
 import { decimalToNumber, toDecimal } from '../../utils/decimal';
 import { evaluateBudgetAlerts } from '../../utils/budgetAlerts';
+import {
+  createAndPushNotification,
+  createAndPushNotifications,
+  pushRealtimeEventToMany,
+} from '../../utils/realtime';
 
 const router = Router();
 router.use(authenticate);
@@ -505,14 +510,18 @@ router.post('/', validateBody(createGroupSchema), async (req: AuthRequest, res: 
     });
 
     if (invitedUserIds.size > 0) {
-      await prisma.notification.createMany({
-        data: Array.from(invitedUserIds).map((targetId) => ({
+      await createAndPushNotifications(
+        Array.from(invitedUserIds).map((targetId) => ({
           userId: targetId,
           type: 'SYSTEM',
           title: `👥 Bạn được thêm vào nhóm "${created.name}"`,
           message: `${user?.fullName || 'Một người bạn'} vừa thêm bạn vào nhóm chia bill "${created.name}". Vào mục Chia bill nhóm để xem chi tiết nhé!`,
           metadata: { kind: 'GROUP_INVITE', groupId: created.id },
-        })),
+        }))
+      );
+      pushRealtimeEventToMany(Array.from(invitedUserIds), 'group_updated', {
+        groupId: created.id,
+        reason: 'GROUP_INVITE',
       });
     }
 
@@ -763,16 +772,20 @@ router.post('/:id/members', validateBody(memberSchema), async (req: AuthRequest,
 
     if (appUser && appUser.id !== userId) {
       const inviter = await prisma.user.findUnique({ where: { id: userId }, select: { fullName: true } });
-      await prisma.notification.create({
-        data: {
-          userId: appUser.id,
-          type: 'SYSTEM',
-          title: `👥 Bạn được thêm vào nhóm "${group.name}"`,
-          message: `${inviter?.fullName || 'Một người bạn'} đã thêm bạn vào nhóm chia bill "${group.name}". Bạn có thể xem chi tiết hóa đơn và gửi ảnh chuyển khoản ngay trong app!`,
-          metadata: { kind: 'GROUP_INVITE', groupId: group.id },
-        },
+      await createAndPushNotification({
+        userId: appUser.id,
+        type: 'SYSTEM',
+        title: `👥 Bạn được thêm vào nhóm "${group.name}"`,
+        message: `${inviter?.fullName || 'Một người bạn'} đã thêm bạn vào nhóm chia bill "${group.name}". Bạn có thể xem chi tiết hóa đơn và gửi ảnh chuyển khoản ngay trong app!`,
+        metadata: { kind: 'GROUP_INVITE', groupId: group.id },
       });
     }
+
+    pushRealtimeEventToMany(
+      [group.userId, ...group.members.map((m) => m.linkedUserId), appUser?.id],
+      'group_updated',
+      { groupId: group.id, reason: 'MEMBER_ADDED' }
+    );
 
     res.status(201).json({ success: true, data: member });
   } catch (err) {
@@ -842,16 +855,20 @@ router.put(
 
       if (newlyLinkedUser && newlyLinkedUser.id !== userId) {
         const inviter = await prisma.user.findUnique({ where: { id: userId }, select: { fullName: true } });
-        await prisma.notification.create({
-          data: {
-            userId: newlyLinkedUser.id,
-            type: 'SYSTEM',
-            title: `👥 Bạn được liên kết vào nhóm "${group.name}"`,
-            message: `${inviter?.fullName || 'Trưởng nhóm'} đã liên kết tài khoản của bạn vào nhóm chia bill "${group.name}".`,
-            metadata: { kind: 'GROUP_INVITE', groupId: group.id },
-          },
+        await createAndPushNotification({
+          userId: newlyLinkedUser.id,
+          type: 'SYSTEM',
+          title: `👥 Bạn được liên kết vào nhóm "${group.name}"`,
+          message: `${inviter?.fullName || 'Trưởng nhóm'} đã liên kết tài khoản của bạn vào nhóm chia bill "${group.name}".`,
+          metadata: { kind: 'GROUP_INVITE', groupId: group.id },
         });
       }
+
+      pushRealtimeEventToMany(
+        [group.userId, ...group.members.map((m) => m.linkedUserId), newlyLinkedUser?.id],
+        'group_updated',
+        { groupId: group.id, reason: 'MEMBER_UPDATED' }
+      );
 
       res.json({ success: true, data: updated });
     } catch (err) {
@@ -1076,8 +1093,14 @@ router.post(
         }));
 
       if (notificationsToCreate.length > 0) {
-        await prisma.notification.createMany({ data: notificationsToCreate });
+        await createAndPushNotifications(notificationsToCreate);
       }
+
+      pushRealtimeEventToMany(
+        [group.userId, ...group.members.map((m) => m.linkedUserId)],
+        'group_updated',
+        { groupId: group.id, reason: 'EXPENSE_ADDED' }
+      );
 
       res.status(201).json({
         success: true,
@@ -1114,7 +1137,17 @@ router.delete('/:id/expenses/:expenseId', async (req: AuthRequest, res: Response
       throw new AppError('Chỉ trưởng nhóm hoặc người tạo/ứng khoản chi mới được xóa', 403);
     }
 
+    const groupMembers = await prisma.splitMember.findMany({
+      where: { groupId: group.id },
+      select: { linkedUserId: true },
+    });
+
     await prisma.splitExpense.delete({ where: { id: exp.id } });
+    pushRealtimeEventToMany(
+      [group.userId, ...groupMembers.map((m) => m.linkedUserId)],
+      'group_updated',
+      { groupId: group.id, reason: 'EXPENSE_DELETED' }
+    );
     res.json({ success: true, message: 'Đã xóa khoản chi nhóm' });
   } catch (err) {
     next(err);
@@ -1182,38 +1215,40 @@ router.post(
       await prisma.splitGroup.update({ where: { id: group.id }, data: { updatedAt: new Date() } });
 
       if (needsReceiverConfirm && effectiveToUserId) {
-        await prisma.notification.create({
-          data: {
-            userId: effectiveToUserId,
-            type: 'SYSTEM',
-            title: proofImageUrl
-              ? `📸 ${fromMember.name} đã gửi ảnh chuyển khoản`
-              : `💸 ${fromMember.name} báo đã chuyển khoản`,
-            message: `${fromMember.name} vừa gửi xác nhận đã chuyển ${roundedAmount.toLocaleString('vi-VN')}đ cho bạn trong nhóm "${group.name}"${
-              proofImageUrl ? ' kèm ảnh chụp bill' : ''
-            }. Mở Chia bill nhóm để kiểm tra và xác nhận nhé!`,
-            metadata: {
-              kind: 'GROUP_SETTLEMENT_PROOF',
-              groupId: group.id,
-              settlementId: settled.id,
-            },
+        await createAndPushNotification({
+          userId: effectiveToUserId,
+          type: 'SYSTEM',
+          title: proofImageUrl
+            ? `📸 ${fromMember.name} đã gửi ảnh chuyển khoản`
+            : `💸 ${fromMember.name} báo đã chuyển khoản`,
+          message: `${fromMember.name} vừa gửi xác nhận đã chuyển ${roundedAmount.toLocaleString('vi-VN')}đ cho bạn trong nhóm "${group.name}"${
+            proofImageUrl ? ' kèm ảnh chụp bill' : ''
+          }. Mở Chia bill nhóm để kiểm tra và xác nhận nhé!`,
+          metadata: {
+            kind: 'GROUP_SETTLEMENT_PROOF',
+            groupId: group.id,
+            settlementId: settled.id,
           },
         });
       } else if (effectiveFromUserId && effectiveFromUserId !== userId) {
-        await prisma.notification.create({
-          data: {
-            userId: effectiveFromUserId,
-            type: 'SYSTEM',
-            title: `✅ Đã xác nhận thanh toán trong "${group.name}"`,
-            message: `${toMember.name} đã xác nhận nhận ${roundedAmount.toLocaleString('vi-VN')}đ từ bạn trong nhóm "${group.name}".`,
-            metadata: {
-              kind: 'GROUP_SETTLEMENT_CONFIRMED',
-              groupId: group.id,
-              settlementId: settled.id,
-            },
+        await createAndPushNotification({
+          userId: effectiveFromUserId,
+          type: 'SYSTEM',
+          title: `✅ Đã xác nhận thanh toán trong "${group.name}"`,
+          message: `${toMember.name} đã xác nhận nhận ${roundedAmount.toLocaleString('vi-VN')}đ từ bạn trong nhóm "${group.name}".`,
+          metadata: {
+            kind: 'GROUP_SETTLEMENT_CONFIRMED',
+            groupId: group.id,
+            settlementId: settled.id,
           },
         });
       }
+
+      pushRealtimeEventToMany(
+        [group.userId, ...group.members.map((m) => m.linkedUserId)],
+        'group_updated',
+        { groupId: group.id, reason: 'SETTLEMENT_CREATED' }
+      );
 
       res.status(201).json({
         success: true,
@@ -1274,31 +1309,40 @@ router.patch(
 
       await prisma.splitGroup.update({ where: { id: group.id }, data: { updatedAt: new Date() } });
 
+      const groupMembers = await prisma.splitMember.findMany({
+        where: { groupId: group.id },
+        select: { linkedUserId: true },
+      });
+
       const notifyTargetId = st.fromMember.linkedUserId || st.submittedByUserId;
       if (notifyTargetId && notifyTargetId !== userId) {
         const amtStr = decimalToNumber(st.amount).toLocaleString('vi-VN');
-        await prisma.notification.create({
-          data: {
-            userId: notifyTargetId,
-            type: 'SYSTEM',
-            title:
-              action === 'CONFIRM'
-                ? `✅ ${st.toMember.name} đã xác nhận nhận tiền`
-                : `⚠️ ${st.toMember.name} chưa xác nhận chuyển khoản`,
-            message:
-              action === 'CONFIRM'
-                ? `${st.toMember.name} đã xác nhận nhận đủ ${amtStr}đ trong nhóm "${group.name}". Số dư đã được cập nhật!`
-                : `${st.toMember.name} đã từ chối xác nhận khoản ${amtStr}đ trong nhóm "${group.name}"${
-                    reason ? ` (Lý do: ${reason})` : ''
-                  }. Hãy kiểm tra lại và gửi lại ảnh bill nhé!`,
-            metadata: {
-              kind: action === 'CONFIRM' ? 'GROUP_SETTLEMENT_CONFIRMED' : 'GROUP_SETTLEMENT_REJECTED',
-              groupId: group.id,
-              settlementId: st.id,
-            },
+        await createAndPushNotification({
+          userId: notifyTargetId,
+          type: 'SYSTEM',
+          title:
+            action === 'CONFIRM'
+              ? `✅ ${st.toMember.name} đã xác nhận nhận tiền`
+              : `⚠️ ${st.toMember.name} chưa xác nhận chuyển khoản`,
+          message:
+            action === 'CONFIRM'
+              ? `${st.toMember.name} đã xác nhận nhận đủ ${amtStr}đ trong nhóm "${group.name}". Số dư đã được cập nhật!`
+              : `${st.toMember.name} đã từ chối xác nhận khoản ${amtStr}đ trong nhóm "${group.name}"${
+                  reason ? ` (Lý do: ${reason})` : ''
+                }. Hãy kiểm tra lại và gửi lại ảnh bill nhé!`,
+          metadata: {
+            kind: action === 'CONFIRM' ? 'GROUP_SETTLEMENT_CONFIRMED' : 'GROUP_SETTLEMENT_REJECTED',
+            groupId: group.id,
+            settlementId: st.id,
           },
         });
       }
+
+      pushRealtimeEventToMany(
+        [group.userId, ...groupMembers.map((m) => m.linkedUserId)],
+        'group_updated',
+        { groupId: group.id, reason: `SETTLEMENT_${action}` }
+      );
 
       res.json({
         success: true,
@@ -1331,7 +1375,17 @@ router.delete('/:id/settlements/:settlementId', async (req: AuthRequest, res: Re
       throw new AppError('Chỉ chính người gửi (khi chờ duyệt) hoặc người nhận tiền mới được hoàn tác giao dịch này', 403);
     }
 
+    const groupMembers = await prisma.splitMember.findMany({
+      where: { groupId: group.id },
+      select: { linkedUserId: true },
+    });
+
     await prisma.splitSettlement.delete({ where: { id: st.id } });
+    pushRealtimeEventToMany(
+      [group.userId, ...groupMembers.map((m) => m.linkedUserId)],
+      'group_updated',
+      { groupId: group.id, reason: 'SETTLEMENT_DELETED' }
+    );
     res.json({ success: true, message: 'Đã hoàn tác lượt thanh toán' });
   } catch (err) {
     next(err);

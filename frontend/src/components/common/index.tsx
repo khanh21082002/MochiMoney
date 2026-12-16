@@ -11,6 +11,9 @@ import { RefreshCw } from 'lucide-react';
 import { MochiMascot, MochiMood } from '../mascot/MochiMascot';
 import styles from './Common.module.scss';
 
+export { MochiDatePicker } from './MochiDatePicker';
+export { VipBadge } from './VipBadge';
+
 export const EmptyState: React.FC<{
   title: string;
   description: string;

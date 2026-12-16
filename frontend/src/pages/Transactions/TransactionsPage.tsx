@@ -46,6 +46,7 @@ import {
   EmptyState,
   ErrorState,
   LoadingState,
+  MochiDatePicker,
   StatCard,
 } from '../../components/common';
 import { TransactionModal } from '../../components/modals/TransactionModal';
@@ -415,25 +416,23 @@ export const TransactionsPage: React.FC<{ initialTab?: number }> = ({ initialTab
                 ))}
               </Select>
             </FormControl>
-            <TextField
+            <MochiDatePicker
               size="small"
               label="Từ ngày"
-              type="date"
-              InputLabelProps={{ shrink: true }}
               value={startDate}
-              onChange={(e) => {
-                setStartDate(e.target.value);
+              clearable
+              onChange={(val) => {
+                setStartDate(val);
                 setPage(1);
               }}
             />
-            <TextField
+            <MochiDatePicker
               size="small"
               label="Đến ngày"
-              type="date"
-              InputLabelProps={{ shrink: true }}
               value={endDate}
-              onChange={(e) => {
-                setEndDate(e.target.value);
+              clearable
+              onChange={(val) => {
+                setEndDate(val);
                 setPage(1);
               }}
             />
@@ -780,12 +779,10 @@ export const TransactionsPage: React.FC<{ initialTab?: number }> = ({ initialTab
                   <MenuItem value="YEARLY">Hằng năm</MenuItem>
                 </Select>
               </FormControl>
-              <TextField
+              <MochiDatePicker
                 label="Ngày bắt đầu"
-                type="date"
-                InputLabelProps={{ shrink: true }}
                 value={recForm.startDate}
-                onChange={(e) => setRecForm({ ...recForm, startDate: e.target.value })}
+                onChange={(val) => setRecForm({ ...recForm, startDate: val })}
                 required
                 fullWidth
               />

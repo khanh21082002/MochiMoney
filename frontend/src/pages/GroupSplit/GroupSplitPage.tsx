@@ -62,6 +62,7 @@ import {
   EmptyState,
   ErrorState,
   LoadingState,
+  MochiDatePicker,
   StatCard,
 } from '../../components/common';
 import { MochiMascot } from '../../components/mascot/MochiMascot';
@@ -1996,12 +1997,10 @@ export const GroupSplitPage: React.FC = () => {
                 required
                 fullWidth
               />
-              <TextField
+              <MochiDatePicker
                 label="Ngày chi"
-                type="date"
-                InputLabelProps={{ shrink: true }}
                 value={expForm.expenseDate}
-                onChange={(e) => setExpForm({ ...expForm, expenseDate: e.target.value })}
+                onChange={(val) => setExpForm({ ...expForm, expenseDate: val })}
                 required
                 fullWidth
               />

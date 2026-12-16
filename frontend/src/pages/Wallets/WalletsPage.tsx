@@ -21,7 +21,7 @@ import { api, getApiErrorMessage } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { Wallet, WalletType } from '../../types';
-import { ConfirmDialog, EmptyState, ErrorState, LoadingState } from '../../components/common';
+import { ConfirmDialog, EmptyState, ErrorState, LoadingState, MochiDatePicker } from '../../components/common';
 import { MochiMascot } from '../../components/mascot/MochiMascot';
 import { formatCurrency, PASTEL_PALETTE, toDateInputValue, WALLET_TYPE_LABELS } from '../../utils/format';
 import { CategoryIcon } from '../../utils/icons';
@@ -406,12 +406,10 @@ export const WalletsPage: React.FC<{ initialTab?: number }> = ({ initialTab = 0 
               required
               fullWidth
             />
-            <TextField
+            <MochiDatePicker
               label="Ngày chuyển"
-              type="date"
-              InputLabelProps={{ shrink: true }}
               value={transferForm.transactionDate}
-              onChange={(e) => setTransferForm({ ...transferForm, transactionDate: e.target.value })}
+              onChange={(val) => setTransferForm({ ...transferForm, transactionDate: val })}
               required
               fullWidth
             />

@@ -1,0 +1,256 @@
+@use '../../styles/tokens' as *;
+
+.popoverPaper {
+  border-radius: 22px !important;
+  background: var(--mochi-surface) !important;
+  border: 1.5px solid var(--mochi-border) !important;
+  box-shadow: 0 18px 46px rgba(114, 79, 117, 0.18) !important;
+  overflow: hidden !important;
+  margin-top: 6px;
+}
+
+.calendarRoot {
+  width: 304px;
+  max-width: calc(100vw - 24px);
+  padding: 14px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  user-select: none;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 15px;
+  background: linear-gradient(135deg, var(--mochi-pink-soft) 0%, var(--mochi-lavender-soft) 100%);
+  border: 1px solid var(--mochi-border);
+}
+
+.navBtn {
+  width: 32px;
+  height: 32px;
+  border-radius: 11px;
+  border: none;
+  background: var(--mochi-surface);
+  color: var(--mochi-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(133, 98, 128, 0.08);
+  transition: transform $transition-fast, background-color $transition-fast, color $transition-fast;
+
+  &:hover {
+    background: var(--mochi-pink);
+    color: #fff;
+    transform: translateY(-1px);
+  }
+
+  &:active {
+    transform: scale(0.94);
+  }
+}
+
+.monthTitleBtn {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--mochi-text);
+  font-family: inherit;
+  font-size: 0.94rem;
+  font-weight: 800;
+  padding: 5px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: background-color $transition-fast, color $transition-fast;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.55);
+    color: var(--mochi-pink);
+  }
+}
+
+.weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  padding: 0 2px;
+}
+
+.weekdayCell {
+  text-align: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--mochi-text-muted);
+  padding: 3px 0;
+  letter-spacing: 0.02em;
+
+  &.weekend {
+    color: var(--mochi-pink);
+  }
+}
+
+.daysGrid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+
+.dayCell {
+  position: relative;
+  height: 36px;
+  border-radius: 12px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: var(--mochi-text);
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform $transition-fast, background-color $transition-fast, color $transition-fast, border-color $transition-fast;
+
+  &:hover:not(.selected) {
+    background: var(--mochi-pink-soft);
+    color: var(--mochi-pink);
+    transform: translateY(-1px);
+  }
+
+  &.outside {
+    color: var(--mochi-text-muted);
+    opacity: 0.48;
+    font-weight: 600;
+  }
+
+  &.weekend:not(.selected):not(.outside) {
+    color: #d96b8c;
+  }
+
+  &.today:not(.selected) {
+    border-color: var(--mochi-pink);
+    background: rgba(242, 139, 168, 0.12);
+    color: var(--mochi-pink);
+    font-weight: 800;
+
+    &::after {
+      content: '';
+      position: absolute;
+      bottom: 3px;
+      width: 4px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--mochi-pink);
+    }
+  }
+
+  &.selected {
+    background: linear-gradient(135deg, #f28ba8 0%, #a78bfa 100%);
+    color: #fff;
+    font-weight: 800;
+    box-shadow: 0 5px 14px rgba(242, 139, 168, 0.38);
+    transform: scale(1.03);
+  }
+}
+
+.monthGrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 4px 2px;
+}
+
+.monthChip {
+  height: 40px;
+  border-radius: 13px;
+  border: 1.5px solid var(--mochi-border);
+  background: var(--mochi-surface-soft);
+  color: var(--mochi-text);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all $transition-fast;
+
+  &:hover {
+    border-color: var(--mochi-pink);
+    background: var(--mochi-pink-soft);
+    color: var(--mochi-pink);
+  }
+
+  &.active {
+    border-color: transparent;
+    background: linear-gradient(135deg, #f28ba8 0%, #a78bfa 100%);
+    color: #fff;
+    box-shadow: 0 4px 12px rgba(242, 139, 168, 0.34);
+  }
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--mochi-border);
+}
+
+.quickGroup {
+  display: flex;
+  gap: 6px;
+}
+
+.quickBtn {
+  border: 1px solid var(--mochi-border);
+  background: var(--mochi-surface-soft);
+  color: var(--mochi-text-secondary);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all $transition-fast;
+
+  &:hover {
+    border-color: var(--mochi-pink);
+    background: var(--mochi-pink-soft);
+    color: var(--mochi-pink);
+  }
+
+  &.primary {
+    border-color: transparent;
+    background: var(--mochi-pink-soft);
+    color: var(--mochi-pink);
+
+    &:hover {
+      background: var(--mochi-pink);
+      color: #fff;
+    }
+  }
+
+  &.danger {
+    color: var(--mochi-danger);
+
+    &:hover {
+      border-color: var(--mochi-danger);
+      background: var(--mochi-danger-soft);
+    }
+  }
+}
+
+.triggerIcon {
+  color: var(--mochi-pink);
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}

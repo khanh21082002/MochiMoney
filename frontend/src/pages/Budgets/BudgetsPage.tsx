@@ -25,6 +25,7 @@ import {
   EmptyState,
   ErrorState,
   LoadingState,
+  MochiDatePicker,
 } from '../../components/common';
 import { formatCurrency, formatDateVN, toDateInputValue } from '../../utils/format';
 import { CategoryIcon } from '../../utils/icons';
@@ -317,20 +318,16 @@ export const BudgetsPage: React.FC = () => {
               fullWidth
             />
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-              <TextField
+              <MochiDatePicker
                 label="Ngày bắt đầu"
-                type="date"
-                InputLabelProps={{ shrink: true }}
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(val) => setStartDate(val)}
                 required
               />
-              <TextField
+              <MochiDatePicker
                 label="Ngày kết thúc"
-                type="date"
-                InputLabelProps={{ shrink: true }}
                 value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
+                onChange={(val) => setEndDate(val)}
                 required
               />
             </div>

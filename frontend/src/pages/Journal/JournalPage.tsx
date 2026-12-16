@@ -17,7 +17,7 @@ import { api, getApiErrorMessage } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { FinancialNote } from '../../types';
-import { ConfirmDialog, EmptyState, ErrorState, LoadingState } from '../../components/common';
+import { ConfirmDialog, EmptyState, ErrorState, LoadingState, MochiDatePicker } from '../../components/common';
 import { formatCurrency, formatDateVN, toDateInputValue } from '../../utils/format';
 import styles from './JournalPage.module.scss';
 
@@ -230,12 +230,10 @@ export const JournalPage: React.FC = () => {
           </DialogTitle>
           <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '12px !important' }}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-              <TextField
+              <MochiDatePicker
                 label="Ngày"
-                type="date"
-                InputLabelProps={{ shrink: true }}
                 value={form.entryDate}
-                onChange={(e) => setForm({ ...form, entryDate: e.target.value })}
+                onChange={(val) => setForm({ ...form, entryDate: val })}
                 required
               />
               <TextField

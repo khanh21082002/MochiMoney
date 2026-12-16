@@ -25,6 +25,7 @@ import {
   EmptyState,
   ErrorState,
   LoadingState,
+  MochiDatePicker,
   StatCard,
 } from '../../components/common';
 import { MochiMascot } from '../../components/mascot/MochiMascot';
@@ -357,12 +358,11 @@ export const SavingsPage: React.FC = () => {
                 fullWidth
               />
             </div>
-            <TextField
+            <MochiDatePicker
               label="Ngày dự kiến hoàn thành"
-              type="date"
-              InputLabelProps={{ shrink: true }}
               value={form.targetDate}
-              onChange={(e) => setForm({ ...form, targetDate: e.target.value })}
+              clearable
+              onChange={(val) => setForm({ ...form, targetDate: val })}
               fullWidth
             />
             <TextField

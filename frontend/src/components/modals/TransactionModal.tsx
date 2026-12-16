@@ -24,6 +24,7 @@ import { toDateInputValue } from '../../utils/format';
 import { CategoryIcon } from '../../utils/icons';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
+import { MochiDatePicker } from '../common';
 
 interface TransactionModalProps {
   open: boolean;
@@ -423,12 +424,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               required
               fullWidth
             />
-            <TextField
+            <MochiDatePicker
               label="Ngày giao dịch"
-              type="date"
               value={transactionDate}
-              onChange={(e) => setTransactionDate(e.target.value)}
-              InputLabelProps={{ shrink: true }}
+              onChange={(val) => setTransactionDate(val)}
               required
               fullWidth
             />

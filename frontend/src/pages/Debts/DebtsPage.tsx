@@ -43,6 +43,7 @@ import {
   CuteProgressBar,
   EmptyState,
   ErrorState,
+  MochiDatePicker,
   LoadingState,
   StatCard,
 } from '../../components/common';
@@ -487,20 +488,17 @@ export const DebtsPage: React.FC = () => {
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-              <TextField
+              <MochiDatePicker
                 label="Ngày bắt đầu"
-                type="date"
-                InputLabelProps={{ shrink: true }}
                 value={form.startDate}
-                onChange={(e) => setForm({ ...form, startDate: e.target.value })}
+                onChange={(val) => setForm({ ...form, startDate: val })}
                 required
               />
-              <TextField
+              <MochiDatePicker
                 label="Ngày hẹn trả (tùy chọn)"
-                type="date"
-                InputLabelProps={{ shrink: true }}
                 value={form.dueDate}
-                onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
+                clearable
+                onChange={(val) => setForm({ ...form, dueDate: val })}
               />
             </div>
 

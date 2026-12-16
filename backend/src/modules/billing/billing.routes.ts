@@ -9,6 +9,7 @@ import { validateBody } from '../../middleware/validate';
 import { AppError } from '../../utils/errors';
 import { decimalToNumber, formatVND, toDecimal } from '../../utils/decimal';
 import { getUserEntitlements, PLAN_CATALOG } from '../../utils/planLimits';
+import { pushRealtimeEvent } from '../../utils/realtime';
 
 const router = Router();
 
@@ -45,8 +46,8 @@ async function activatePaidOrder(orderCode: string) {
 
   const planMeta = PLAN_CATALOG[order.plan];
 
-  return prisma.$transaction(async (tx) => {
-    const paidOrder = await tx.paymentOrder.update({
+  const paidOrder = await prisma.$transaction(async (tx) => {
+    const updatedOrder = await tx.paymentOrder.update({
       where: { id: order.id },
       data: {
         status: 'PAID',
@@ -71,18 +72,26 @@ async function activatePaidOrder(orderCode: string) {
       },
     });
 
-    await tx.notification.create({
+    const notif = await tx.notification.create({
       data: {
         userId: order.userId,
         type: 'SYSTEM',
         title: `Chào mừng bạn đến với ${planMeta.name}!`,
         message: `Thanh toán ${formatVND(order.amount)} (Mã ${order.orderCode}) đã hoàn tất. Bạn đã mở khóa toàn bộ đặc quyền Mochi Pro không giới hạn!`,
-        metadata: { orderCode: order.orderCode, plan: order.plan },
+        metadata: { kind: 'PLAN_UPGRADED', orderCode: order.orderCode, plan: order.plan },
       },
     });
 
-    return paidOrder;
+    return { updatedOrder, notif };
   });
+
+  pushRealtimeEvent(order.userId, 'notification', paidOrder.notif);
+  pushRealtimeEvent(order.userId, 'plan_upgraded', {
+    plan: order.plan,
+    orderCode: order.orderCode,
+    amount: decimalToNumber(order.amount),
+  });
+  return paidOrder.updatedOrder;
 }
 
 // Public production-ready webhook for SePay / PayOS VietQR callbacks

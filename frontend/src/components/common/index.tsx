@@ -13,6 +13,8 @@ import styles from './Common.module.scss';
 
 export { MochiDatePicker } from './MochiDatePicker';
 export { VipBadge } from './VipBadge';
+export { PurchaseCelebrationModal } from './PurchaseCelebrationModal';
+export type { PurchaseCelebrationData } from './PurchaseCelebrationModal';
 
 export const EmptyState: React.FC<{
   title: string;

@@ -614,8 +614,15 @@ router.post(
             type: 'SYSTEM',
             title: `Đơn ${order.orderCode} đã được duyệt!`,
             message: `Admin đã xác nhận thanh toán ${formatVND(order.amount)} và kích hoạt gói ${planMeta.name} cho bạn!`,
+            metadata: { kind: 'PLAN_UPGRADED', orderCode: order.orderCode, plan: order.plan },
           },
         });
+      });
+
+      pushRealtimeEvent(order.userId, 'plan_upgraded', {
+        plan: order.plan,
+        orderCode: order.orderCode,
+        amount: decimalToNumber(order.amount),
       });
 
       res.json({

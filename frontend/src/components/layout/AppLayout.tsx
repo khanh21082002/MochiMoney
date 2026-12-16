@@ -257,6 +257,15 @@ export const AppLayout: React.FC = () => {
         window.dispatchEvent(new CustomEvent('mochi-support-updated'));
       });
 
+      es.addEventListener('plan_upgraded', (ev: MessageEvent) => {
+        try {
+          const payload = JSON.parse(ev.data);
+          window.dispatchEvent(new CustomEvent('mochi-plan-upgraded', { detail: payload }));
+        } catch {
+          window.dispatchEvent(new CustomEvent('mochi-plan-upgraded'));
+        }
+      });
+
       es.onerror = () => {
         sseConnectedRef.current = false;
         es?.close();

@@ -7,7 +7,13 @@ import { useAuth } from '../../context/AuthContext';
 import { MochiThemePack, useMochiTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
 import { MochiMascot } from '../../components/mascot/MochiMascot';
-import { ErrorState, LoadingState, StatCard } from '../../components/common';
+import {
+  ErrorState,
+  LoadingState,
+  PurchaseCelebrationData,
+  PurchaseCelebrationModal,
+  StatCard,
+} from '../../components/common';
 import { formatCurrency } from '../../utils/format';
 import { UserGamification } from '../../types';
 import styles from './MochiStorePage.module.scss';
@@ -37,6 +43,7 @@ export const MochiStorePage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [celebration, setCelebration] = useState<PurchaseCelebrationData | null>(null);
 
   const loadStore = useCallback(async () => {
     setLoading(true);
@@ -74,12 +81,34 @@ export const MochiStorePage: React.FC = () => {
   const handleBuy = async (item: StoreCatalogItem, method: 'COINS' | 'VIETQR') => {
     setBusyId(item.id);
     try {
-      const res = await api.post('/store/buy', { itemId: item.id, method });
-      confetti({ particleCount: 95, spread: 75, origin: { y: 0.6 } });
-      showToast(res.data.message);
+      await api.post('/store/buy', { itemId: item.id, method });
       if (item.type === 'SKIN') setActiveSkin(item.id);
       else setThemePack(item.id as MochiThemePack);
       await Promise.all([loadStore(), refreshUser()]);
+      setCelebration({
+        tag: item.type === 'SKIN' ? 'Mở khóa Skin thành công' : 'Mở khóa Theme thành công',
+        title: `Đã sở hữu ${item.name}!`,
+        subtitle: item.description,
+        previewSkin: item.type === 'SKIN' ? item.id : undefined,
+        previewThemeColors:
+          item.type === 'THEME'
+            ? { primary: item.previewColor, accent: item.accentColor }
+            : undefined,
+        summary: [
+          { label: 'Vật phẩm', value: item.name, highlight: true },
+          {
+            label: 'Thanh toán',
+            value: method === 'COINS' ? `${item.coinPrice} xu Mochi` : formatCurrency(item.vndPrice),
+          },
+        ],
+        perks: [
+          item.type === 'SKIN'
+            ? 'Mascot Mochi mới đã được mặc ngay trên toàn ứng dụng!'
+            : 'Bảng màu Pastel mới đã được áp dụng ngay lập tức!',
+          'Sở hữu vĩnh viễn — đổi qua lại bất cứ lúc nào trong Mochi Store',
+        ],
+        primaryLabel: 'Tuyệt vời! Dùng ngay',
+      });
     } catch (err) {
       showToast(getApiErrorMessage(err), 'error');
     } finally {
@@ -250,6 +279,8 @@ export const MochiStorePage: React.FC = () => {
           </div>
         ))}
       </section>
+
+      <PurchaseCelebrationModal data={celebration} onClose={() => setCelebration(null)} />
     </div>
   );
 };

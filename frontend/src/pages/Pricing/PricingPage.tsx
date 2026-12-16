@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import confetti from 'canvas-confetti';
 import {
   Alert,
   Button,
@@ -16,7 +15,13 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { MochiMascot } from '../../components/mascot/MochiMascot';
 import { VipBadge } from '../../components/common/VipBadge';
-import { CuteProgressBar, ErrorState, LoadingState } from '../../components/common';
+import {
+  CuteProgressBar,
+  ErrorState,
+  LoadingState,
+  PurchaseCelebrationData,
+  PurchaseCelebrationModal,
+} from '../../components/common';
 import { formatCurrency, formatDateVN } from '../../utils/format';
 import { isNativeMobileApp } from '../../utils/nativeMobile';
 import { UserSubscription, UserUsage } from '../../types';
@@ -72,6 +77,7 @@ export const PricingPage: React.FC = () => {
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
   const [checkout, setCheckout] = useState<ActiveCheckout | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [celebration, setCelebration] = useState<PurchaseCelebrationData | null>(null);
 
   const loadBilling = useCallback(async () => {
     setLoading(true);
@@ -86,19 +92,89 @@ export const PricingPage: React.FC = () => {
     }
   }, []);
 
+  const openPlanCelebration = useCallback(
+    (opts: {
+      plan: 'PRO_MONTHLY' | 'PRO_YEARLY' | 'TRIAL';
+      orderCode?: string;
+      amount?: number;
+    }) => {
+      const isVip = opts.plan === 'PRO_YEARLY';
+      const isTrial = opts.plan === 'TRIAL';
+      setCelebration({
+        tag: isTrial ? 'Kích hoạt thành công' : 'Thanh toán thành công',
+        title: isVip
+          ? 'Chào mừng đến với Mochi Pro VIP!'
+          : isTrial
+          ? 'Đã mở khóa 14 ngày Mochi Pro!'
+          : 'Chào mừng đến với Mochi Pro!',
+        subtitle: isVip
+          ? 'Cảm ơn bạn đã đồng hành cả năm cùng Mochi. Toàn bộ đặc quyền VIP và hỗ trợ ưu tiên đã sẵn sàng!'
+          : isTrial
+          ? 'Bạn đang trải nghiệm miễn phí trọn bộ sức mạnh Mochi AI & quản lý không giới hạn trong 14 ngày.'
+          : 'Gói Mochi Pro của bạn đã được kích hoạt ngay lập tức. Chúc bạn quản lý tài chính thật nhẹ nhàng!',
+        isVip,
+        summary: isTrial
+          ? [
+              { label: 'Gói kích hoạt', value: 'Pro Dùng thử', highlight: true },
+              { label: 'Thời hạn', value: '14 ngày miễn phí' },
+            ]
+          : [
+              ...(opts.orderCode ? [{ label: 'Mã đơn', value: opts.orderCode }] : []),
+              {
+                label: 'Gói đã mua',
+                value: isVip ? 'Mochi Pro Năm' : 'Mochi Pro Tháng',
+                highlight: true,
+              },
+              ...(opts.amount ? [{ label: 'Thanh toán', value: formatCurrency(opts.amount) }] : []),
+            ],
+        perks: isVip
+          ? [
+              'Huy hiệu Mochi Pro VIP ánh kim trên hồ sơ & nhóm chia bill',
+              'Kênh Hỗ trợ ưu tiên VIP — phản hồi trong vòng 2 giờ',
+              'Mochi AI, Nhập nhanh tự nhiên & Quét hóa đơn OCR không giới hạn',
+              'Không giới hạn Ví, Ngân sách & Mục tiêu tiết kiệm trong 12 tháng',
+            ]
+          : [
+              'Mochi AI, Nhập nhanh tự nhiên & Quét hóa đơn OCR không giới hạn',
+              'Không giới hạn số lượng Ví, Ngân sách & Mục tiêu tiết kiệm',
+              'Xuất báo cáo tài chính Excel & PDF chuyên nghiệp',
+            ],
+        primaryLabel: isVip ? 'Mở kênh Hỗ trợ ưu tiên VIP' : 'Khám phá Mochi AI ngay',
+        onPrimaryAction: () => navigate(isVip ? '/support' : '/mochi-ai'),
+        secondaryLabel: 'Ở lại trang này',
+      });
+    },
+    [navigate]
+  );
+
   useEffect(() => {
     loadBilling();
-  }, [loadBilling]);
+    const onPlanUpgraded = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ plan?: 'PRO_MONTHLY' | 'PRO_YEARLY'; orderCode?: string; amount?: number }>).detail;
+      setCheckout(null);
+      refreshUser().catch(() => {});
+      bumpDataVersion();
+      loadBilling();
+      if (detail?.plan) {
+        openPlanCelebration({
+          plan: detail.plan,
+          orderCode: detail.orderCode,
+          amount: detail.amount,
+        });
+      }
+    };
+    window.addEventListener('mochi-plan-upgraded', onPlanUpgraded);
+    return () => window.removeEventListener('mochi-plan-upgraded', onPlanUpgraded);
+  }, [loadBilling, refreshUser, bumpDataVersion, openPlanCelebration]);
 
   const handleStartTrial = async () => {
     setBusyPlan('TRIAL');
     try {
       await api.post('/billing/start-trial');
-      confetti({ particleCount: 95, spread: 70, origin: { y: 0.6 } });
-      showToast('Chúc mừng! Bạn đã kích hoạt dùng thử Mochi Pro 14 ngày miễn phí!');
       await refreshUser();
       bumpDataVersion();
       loadBilling();
+      openPlanCelebration({ plan: 'TRIAL' });
     } catch (err) {
       showToast(getApiErrorMessage(err), 'error');
     } finally {
@@ -120,15 +196,17 @@ export const PricingPage: React.FC = () => {
 
   const handleConfirmSandbox = async () => {
     if (!checkout) return;
+    const paidPlan = checkout.order.plan === 'PRO_YEARLY' ? 'PRO_YEARLY' : 'PRO_MONTHLY';
+    const orderCode = checkout.order.orderCode;
+    const amount = checkout.order.amount;
     setConfirming(true);
     try {
-      await api.post(`/billing/orders/${checkout.order.orderCode}/confirm`);
-      confetti({ particleCount: 130, spread: 80, origin: { y: 0.6 } });
-      showToast('Thanh toán thành công! Tài khoản của bạn đã lên Mochi Pro!');
+      await api.post(`/billing/orders/${orderCode}/confirm`);
       setCheckout(null);
       await refreshUser();
       bumpDataVersion();
       loadBilling();
+      openPlanCelebration({ plan: paidPlan, orderCode, amount });
     } catch (err) {
       showToast(getApiErrorMessage(err), 'error');
     } finally {
@@ -450,6 +528,8 @@ export const PricingPage: React.FC = () => {
           )}
         </DialogActions>
       </Dialog>
+
+      <PurchaseCelebrationModal data={celebration} onClose={() => setCelebration(null)} />
     </div>
   );
 };
